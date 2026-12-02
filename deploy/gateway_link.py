@@ -992,6 +992,16 @@ class GatewayLink:
             return "(tin được trả lời không còn trong bộ nhớ của bot)"
         return f"{sender}: {text}" if sender else str(text)
 
+    @staticmethod
+    def _quote_id(message: dict[str, Any]) -> str:
+        """Mã tin được trả lời (cùng dạng messageID gửi gateway).
+
+        Gateway nối tin trả lời với đúng tin gốc trong Libredesk: giao diện bấm trích dẫn là tới tin
+        đó, trích ảnh thì hiện đúng ảnh.
+        """
+        reply = _raw(message).get("replyTo")
+        return str(reply.get("messageId") or "") if isinstance(reply, dict) else ""
+
     async def _post_event(
         self,
         account: str,
@@ -1066,7 +1076,11 @@ class GatewayLink:
                 text,
                 str(message.get("messageID") or ""),
                 files,
-                {"quote": quote} if quote else None,
+                (
+                    {"quote": quote, "quote_id": self._quote_id(message)}
+                    if quote
+                    else None
+                ),
             )
 
     async def handle_meta(self, account: str, bot: _Bot, event: dict[str, Any]) -> None:
@@ -1242,6 +1256,7 @@ class GatewayLink:
                     "message_id": str(message.get("messageID") or ""),
                     "attachments": files,
                     "quote": self._quote(account, message),
+                    "quote_id": self._quote_id(message),
                     # Nhóm Facebook: chưa có API ảnh nhóm, Libredesk dùng chữ viết tắt.
                     "thread_avatar": group.get("picture", "") if is_group else avatar,
                     "sender_avatar": avatar,

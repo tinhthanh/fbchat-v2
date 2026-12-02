@@ -189,6 +189,7 @@ async def test_forward_posts_inbound_with_names(
         "message_id": "m1",
         "attachments": [],
         "quote": "",
+        "quote_id": "",
         "thread_avatar": "",
         "sender_avatar": "https://cdn/7.jpg",
     }
@@ -655,8 +656,11 @@ async def test_quote_prefers_the_remembered_message_over_the_reply_snippet(
             },
         },
     )
-    quotes = [c[1]["quote"] for c in calls if c[0] == "/v1/inbound"]
-    assert quotes[-1] == "User 7: mèo nôn"
+    inbound = [c[1] for c in calls if c[0] == "/v1/inbound"]
+    assert inbound[-1]["quote"] == "User 7: mèo nôn"
+    # Mã tin gốc: gateway nối tin trả lời với đúng tin trong Libredesk.
+    assert inbound[-1]["quote_id"] == "m1"
+    assert inbound[0]["quote_id"] == ""
 
 
 @pytest.mark.asyncio
@@ -730,6 +734,7 @@ async def test_owner_reply_with_quote_sends_the_quote() -> None:
     assert events[0]["kind"] == "owner_message"
     assert events[0]["text"] == "bé còn ăn được không?"
     assert events[0]["quote"] == "Facebook 7: mèo nôn"
+    assert events[0]["quote_id"] == "m1"
 
 
 @pytest.mark.asyncio
