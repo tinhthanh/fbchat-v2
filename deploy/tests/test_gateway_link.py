@@ -1199,6 +1199,39 @@ async def test_quoted_reply_uses_original_message_and_sender(
 
 
 @pytest.mark.asyncio
+async def test_quoted_reply_to_clinic_messages_uses_own_jid() -> None:
+    """Nhân viên trả lời tin của phòng khám (như Zalo / Messenger): tin nhân viên đã gửi và tin chủ
+    tài khoản gửi từ điện thoại; người gửi tin gốc là chính tài khoản của bot."""
+    link = _link(lambda r: httpx.Response(200))
+    bot = _Bot()
+    link.bots["acc1"] = bot  # type: ignore[assignment]
+    reply = {"account": "acc1", "thread_id": "e2ee:42@msgr"}
+    bot.listener.result = {"messageId": "mid.staff"}
+    await link.send_reply({**reply, "message_id": "r1", "text": "Mai mở 8h"})
+    await link.forward_owner(
+        "acc1",
+        bot,  # type: ignore[arg-type]
+        {
+            "messageID": "mid.owner",
+            "userID": "100",
+            "body": "nhớ mang sổ",
+            "chatJid": "42@msgr",
+        },
+    )
+    bot.listener.reply_args.clear()
+    await link.send_reply(
+        {**reply, "message_id": "r2", "text": "8h sáng", "reply_to": "mid.staff"}
+    )
+    await link.send_reply(
+        {**reply, "message_id": "r3", "text": "sổ xanh", "reply_to": "mid.owner"}
+    )
+    assert bot.listener.reply_args == [
+        ("mid.staff", "100@msgr"),
+        ("mid.owner", "100@msgr"),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_send_returns_ids_and_recall_unsends_without_duplicate_note(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

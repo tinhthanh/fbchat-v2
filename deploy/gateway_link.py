@@ -63,6 +63,8 @@ UNDECRYPTABLE_TEXT = (
     " (tin có thể tự đến sau khi giải mã lại)"
 )
 OWNER = "Chủ tài khoản"
+# Người gửi bot ghi cho tin nhân viên đã gửi (bộ nhớ trích dẫn).
+STAFF = "Nhân viên"
 # Nhãn cho file không tải được (lỗi, quá lớn, sticker không tra được URL) và
 # cho dòng tóm tắt tin (cảm xúc, trích dẫn), thay cho "[image] URL".
 MEDIA_LABELS = {
@@ -993,6 +995,19 @@ class GatewayLink:
         return f"{sender}: {text}" if sender else str(text)
 
     @staticmethod
+    def _quoted_sender_jid(bot: _Bot, quoted: dict[str, Any]) -> str:
+        """JID người gửi tin được trích (trả lời E2EE).
+
+        Tin của khách: JID bot đã nhớ. Tin của phòng khám (chủ tài khoản, nhân viên) bot không
+        nhớ JID: đó là chính tài khoản của bot.
+        """
+        jid = str(quoted.get("sender_jid") or "")
+        if jid or quoted.get("sender") not in (OWNER, STAFF):
+            return jid
+        own = str(getattr(bot, "dataFB", {}).get("FacebookID") or "")
+        return f"{own}@msgr" if own else ""
+
+    @staticmethod
     def _quote_id(message: dict[str, Any]) -> str:
         """Mã tin được trả lời (cùng dạng messageID gửi gateway).
 
@@ -1322,7 +1337,7 @@ class GatewayLink:
             if text.strip() and kind == "e2ee":
                 if quoted is not None:
                     result = await bot.listener.send_e2ee_message(
-                        target, text, reply_to, str(quoted.get("sender_jid") or "")
+                        target, text, reply_to, self._quoted_sender_jid(bot, quoted)
                     )
                 else:
                     result = await bot.listener.send_e2ee_message(target, text)
@@ -1590,7 +1605,7 @@ class GatewayLink:
                 str(sent_id),
                 {
                     "summary": summary[:200],
-                    "sender": "Nhân viên",
+                    "sender": STAFF,
                     "thread_id": thread_id,
                     "is_group": False,
                 },
