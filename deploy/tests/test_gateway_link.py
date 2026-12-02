@@ -1619,6 +1619,36 @@ async def test_read_marks_the_latest_customer_message(
     ] == 404
     assert len(bridge.calls) == calls
 
+
+@pytest.mark.asyncio
+async def test_typing_shows_on_messenger() -> None:
+    """POST /typing: nhân viên đang soạn tin, khách thấy "đang soạn tin" (E2EE 1-1 và chat thường)."""
+    link, _ = _recording_link()
+    bot = _Bot()
+    link.bots["acc1"] = bot
+    bridge = bot.listener._bridge
+    status, _ = await link.typing({"account": "acc1", "thread_id": "e2ee:7@msgr"})
+    assert status == 200
+    assert bridge.calls[-1] == (
+        "sendE2EETyping",
+        {"chatJid": "7@msgr", "isTyping": True},
+    )
+    status, _ = await link.typing(
+        {"account": "acc1", "thread_id": "thread:55", "is_group": True}
+    )
+    assert status == 200
+    assert bridge.calls[-1] == (
+        "sendTypingIndicator",
+        {"threadId": 55, "isTyping": True, "isGroup": True, "threadType": 2},
+    )
+    calls = len(bridge.calls)
+    assert (await link.typing({"account": "acc1", "thread_id": "thread:x"}))[0] == 400
+    assert (await link.typing({"account": "nope", "thread_id": "e2ee:7@msgr"}))[
+        0
+    ] == 404
+    assert len(bridge.calls) == calls
+
+
 def _box(kind: bytes, body: bytes) -> bytes:
     return (8 + len(body)).to_bytes(4, "big") + kind + body
 

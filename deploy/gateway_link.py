@@ -1594,6 +1594,43 @@ class GatewayLink:
             return 502, f"Facebook không nhận đánh dấu đã đọc: {error}"
         return 200, json.dumps({"ok": True, "message_id": message_id})
 
+    async def typing(self, payload: dict[str, Any]) -> tuple[int, str]:
+        """Nhân viên đang soạn tin trả lời (gateway gọi POST /typing vài giây một lần khi gõ):
+        khách thấy "đang soạn tin" trên Messenger."""
+        account = str(payload.get("account") or "")
+        bot = self.bots.get(account)
+        if bot is None:
+            return 404, "unknown account"
+        thread_id = str(payload.get("thread_id") or "")
+        kind, _, target = thread_id.partition(":")
+        if kind not in ("e2ee", "thread") or not target:
+            return 400, "invalid payload"
+        if kind == "thread" and not target.isdigit():
+            return 400, "invalid payload"
+        bridge = _bridge_of(bot)
+        if bridge is None:
+            return 502, "bridge not ready"
+        is_group = bool(payload.get("is_group"))
+        try:
+            if kind == "e2ee":
+                await bridge.call(
+                    "sendE2EETyping", {"chatJid": target, "isTyping": True}
+                )
+            else:
+                await bridge.call(
+                    "sendTypingIndicator",
+                    {
+                        "threadId": int(target),
+                        "isTyping": True,
+                        "isGroup": is_group,
+                        "threadType": 2 if is_group else 1,
+                    },
+                )
+        except Exception as error:  # bridge/Facebook từ chối: chỉ là chỉ báo
+            self.log("gateway", f"❌ Báo đang soạn tin thất bại: {error}")
+            return 502, "typing failed"
+        return 200, json.dumps({"ok": True})
+
     def _after_send(
         self, account: str, result: dict[str, Any], thread_id: str, summary: str
     ) -> str:
@@ -1635,6 +1672,7 @@ class GatewayLink:
                 "/resolve",
                 "/react",
                 "/read",
+                "/typing",
             )
             if not is_send and self.routes is None:
                 status, text = 404, "not found"
@@ -1666,10 +1704,12 @@ class GatewayLink:
                         "/resolve",
                         "/react",
                         "/read",
+                        "/typing",
                     ):
                         handler = {
                             "/react": self.react,
                             "/read": self.read,
+                            "/typing": self.typing,
                             "/recall": self.recall,
                             "/edit": self.edit,
                             "/resolve": self.resolve,
