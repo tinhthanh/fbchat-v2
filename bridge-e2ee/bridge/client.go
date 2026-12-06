@@ -282,7 +282,7 @@ func (c *Client) ConnectE2EE() error {
 	return c.connectE2EE(e2eeConnectOperations{
 		prepare: c.Messagix.PrepareE2EEClient,
 		register: func() error {
-			return c.Messagix.RegisterE2EE(c.ctx, c.FBID)
+			return annotateICDCError(c.Messagix.RegisterE2EE(c.ctx, c.FBID))
 		},
 		save: c.DeviceStore.Save,
 		connect: func(e2eeClient *whatsmeow.Client) error {

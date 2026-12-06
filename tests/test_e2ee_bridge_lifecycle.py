@@ -1835,3 +1835,18 @@ def test_listener_waits_for_reconnect_after_startup(
         assert time.monotonic() - started >= 0.09
     finally:
         publisher.join(timeout=1.0)
+
+
+def test_icdc_error_label_survives_redaction() -> None:
+    # The bridge labels ICDC failures (bridge/icdc_error.go) because redaction drops
+    # everything after "metadata:". The label must stay readable, the detail must not.
+    cause = e2ee.BridgeError(
+        "connectE2EE: icdc_stage=fetch icdc_http_status=429: failed to fetch "
+        "ICDC metadata: unexpected status code 429 fbid=100012345678"
+    )
+    try:
+        raise e2ee.BridgeStartupError("connect_e2ee", cause) from cause
+    except e2ee.BridgeStartupError as error:
+        text = e2ee._format_exception_chain(error)
+    assert "icdc_stage=fetch icdc_http_status=429" in text
+    assert "100012345678" not in text
