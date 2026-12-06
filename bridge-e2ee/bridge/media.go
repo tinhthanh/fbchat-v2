@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -40,12 +41,46 @@ type boundedMediaFile struct {
 	maxSize int64
 }
 
+const (
+	e2eeMediaTempPrefix = "fbchat-e2ee-media-"
+	// StaleMediaTempAge is far above the longest download RPC timeout: a media
+	// temp file this old belongs to a bridge process that was killed mid-download.
+	StaleMediaTempAge = time.Hour
+)
+
 func createE2EEMediaTempFile(maxSize int64) (*boundedMediaFile, error) {
-	file, err := createPrivateTempFile(os.TempDir(), "fbchat-e2ee-media-*", 0600)
+	file, err := createPrivateTempFile(os.TempDir(), e2eeMediaTempPrefix+"*", 0600)
 	if err != nil {
 		return nil, fmt.Errorf("create bounded E2EE media file: %w", err)
 	}
 	return &boundedMediaFile{File: file, maxSize: maxSize}, nil
+}
+
+// SweepStaleMediaTempFiles removes E2EE media temp files older than maxAge from
+// directory and returns how many were removed. The deferred cleanup of a download
+// never runs when the parent kills the bridge on an RPC timeout, so without this
+// sweep orphans pile up; in a small tmpfs one orphan is enough to fill it and
+// break every later bridge start. Several bridges may share the directory, so a
+// fresh file (another bridge's download in progress) is never touched.
+func SweepStaleMediaTempFiles(directory string, maxAge time.Duration, now time.Time) int {
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return 0
+	}
+	removed := 0
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), e2eeMediaTempPrefix) {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || now.Sub(info.ModTime()) < maxAge {
+			continue
+		}
+		if os.Remove(filepath.Join(directory, entry.Name())) == nil {
+			removed++
+		}
+	}
+	return removed
 }
 
 func (file *boundedMediaFile) validateWrite(offset int64, length int) error {

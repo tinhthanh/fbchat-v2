@@ -35,6 +35,7 @@ import (
 	"io"
 	"os"
 	"sync"
+	"time"
 
 	"fbchat-bridge-e2ee/bridge"
 )
@@ -686,6 +687,8 @@ func disconnectClient() {
 
 func main() {
 	defer disconnectClient()
+	// Orphans of bridges killed mid-download (see SweepStaleMediaTempFiles).
+	bridge.SweepStaleMediaTempFiles(os.TempDir(), bridge.StaleMediaTempAge, time.Now())
 	if err := serveRequests(os.Stdin, maxRPCRequestBytes); err != nil {
 		fail(0, fmt.Errorf("stdin request exceeds the 150 MiB limit or could not be read: %w", err))
 	}
