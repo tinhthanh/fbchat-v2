@@ -33,12 +33,14 @@ COPY --from=bridge /out/fbchat-bridge-e2ee /app/build/fbchat-bridge-e2ee
 
 USER fbchat
 WORKDIR /data
-# Mỗi tài khoản: /data/accounts/<tên>/config.json.
+# Mỗi tài khoản: /data/accounts/<tên>/config.json. Tệp tạm (media E2EE tới 100 MiB)
+# ở /data/tmp, không ở /tmp (tmpfs 16 MiB); multi_main dọn nó mỗi lần khởi động.
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
     FBCHAT_E2EE_BIN=/app/build/fbchat-bridge-e2ee \
     FBCHAT_ACCOUNTS_DIR=/data/accounts \
-    FBCHAT_HEALTH_FILE=/tmp/fbchat-health.json
+    FBCHAT_HEALTH_FILE=/tmp/fbchat-health.json \
+    FBCHAT_TMPDIR=/data/tmp
 
 # Healthy khi mọi tài khoản đã sẵn sàng E2EE ("running"). Có GATEWAY_URL thì chưa có
 # tài khoản vẫn healthy: tài khoản đầu tiên được thêm từ trang "Tài khoản kênh".

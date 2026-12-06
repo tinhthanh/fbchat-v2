@@ -376,11 +376,16 @@ async def test_last_error_says_whether_to_sign_in_again(
     monkeypatch.setattr(multi_main, "_account_states", {})
     monkeypatch.setattr(multi_main, "_account_history", {})
     flaky_calls: list[int] = []
+
+    async def unreachable(_: Any) -> bool:
+        return False
+
+    monkeypatch.setattr(multi_main, "facebook_reachable", unreachable)
     for name in ("expired", "ok"):
         await multi_main.supervise_account(
             name, tmp_path / name, object(), max_attempts=1, retry_base=0  # type: ignore[arg-type]
         )
-    # Lỗi kết nối không bao giờ bỏ tài khoản: vẫn đang thử lại.
+    # Lỗi khi không tới được Facebook (mất mạng) không bao giờ bỏ tài khoản: vẫn đang thử lại.
     flaky = asyncio.create_task(
         multi_main.supervise_account(
             "flaky", tmp_path / "flaky", object(), max_attempts=1, retry_base=0  # type: ignore[arg-type]
@@ -768,3 +773,91 @@ async def test_single_account_manager_ignores_other_accounts(
     ):
         assert (await manager.handle(method, path, b"{}"))[0] == 404
     assert (tmp_path / "uat.shop2").exists()
+
+
+@pytest.mark.asyncio
+async def test_reachable_facebook_failure_gives_up_after_max_attempts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # 05-06/12/2026: bridge chết ngay sau khi nối, supervisor thử lại mỗi 2 phút mãi mãi,
+    # mỗi lần là một lần đăng nhập Facebook. Tới được Facebook thì phải dừng.
+    calls = {"n": 0}
+
+    async def fake_run_account(name: str, *_: Any, **__: Any) -> None:
+        calls["n"] += 1
+        raise RuntimeError("connectE2EE: failed to fetch ICDC metadata")
+
+    async def reachable(_: Any) -> bool:
+        return True
+
+    monkeypatch.setattr(multi_main, "run_account", fake_run_account)
+    monkeypatch.setattr(multi_main, "facebook_reachable", reachable)
+    monkeypatch.setattr(multi_main, "_account_states", {})
+    ok = await multi_main.supervise_account(
+        "loop", tmp_path, object(), max_attempts=3, retry_base=0  # type: ignore[arg-type]
+    )
+    assert ok is False and calls["n"] == 3
+    assert multi_main._account_states["loop"] == "dropped"
+
+
+@pytest.mark.asyncio
+async def test_network_error_keeps_retrying_without_probe(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    calls = {"n": 0}
+
+    async def fake_run_account(
+        name: str, *_: Any, on_ready: Any = None, **__: Any
+    ) -> None:
+        calls["n"] += 1
+        if calls["n"] <= 4:
+            raise ConnectionError("Không kết nối được Facebook (mất mạng?).")
+        on_ready()
+
+    async def probe_must_not_run(_: Any) -> bool:
+        raise AssertionError("lỗi mạng đã rõ, không cần dò Facebook")
+
+    monkeypatch.setattr(multi_main, "run_account", fake_run_account)
+    monkeypatch.setattr(multi_main, "facebook_reachable", probe_must_not_run)
+    monkeypatch.setattr(multi_main, "_account_states", {})
+    ok = await multi_main.supervise_account(
+        "net", tmp_path, object(), max_attempts=2, retry_base=0  # type: ignore[arg-type]
+    )
+    assert ok is True and calls["n"] == 5
+
+
+def test_account_bot_caps_library_respawns(
+    mock_dataFB: dict[str, Any], fake_listener: _FakeListener
+) -> None:
+    bot = multi_main.AccountBot(mock_dataFB, account="acc1", device_path="/d.json")
+    policy = bot.listener.reconnect_policy
+    assert policy.max_attempts == multi_main.LIBRARY_MAX_RESPAWNS
+    assert policy.allows(multi_main.LIBRARY_MAX_RESPAWNS)
+    assert not policy.allows(multi_main.LIBRARY_MAX_RESPAWNS + 1)
+
+
+def test_prepare_tmpdir_empties_dir_and_sets_tmpdir(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import tempfile
+
+    target = tmp_path / "bot-tmp"
+    (target / "nested").mkdir(parents=True)
+    (target / "fbchat-e2ee-media-123").write_bytes(b"x" * 16)
+    (target / "nested" / "f").write_text("y", encoding="utf-8")
+    monkeypatch.setenv("TMPDIR", str(tmp_path / "unchanged"))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    assert multi_main.prepare_tmpdir(str(target)) == target
+    assert list(target.iterdir()) == []
+    assert (target.stat().st_mode & 0o777) == 0o700
+    assert multi_main.os.environ["TMPDIR"] == str(target)
+    assert tempfile.gettempdir() == str(target)
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+
+def test_prepare_tmpdir_unset_leaves_environment(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("FBCHAT_TMPDIR", raising=False)
+    monkeypatch.setenv("TMPDIR", "/keep")
+    assert multi_main.prepare_tmpdir() is None
+    assert multi_main.os.environ["TMPDIR"] == "/keep"

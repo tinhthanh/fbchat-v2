@@ -39,6 +39,7 @@ from _core._permissions import set_private_file_permissions
 from _core._session import dataGetHome
 from _core._storage import FileSessionStorage
 from _messaging._listening_e2ee import _format_exception_chain
+from _messaging._reconnect import ReconnectPolicy
 from main import DEFAULT_HTTP_TIMEOUT, SimpleBot, is_valid_datafb
 
 from connection_history import (
@@ -69,6 +70,30 @@ ACCOUNTS_DIR = Path(
 ACCOUNT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
 
 
+def prepare_tmpdir(value: str | None = None) -> Path | None:
+    """Thư mục tạm riêng của bot (FBCHAT_TMPDIR, image đặt /data/tmp) thay cho /tmp.
+
+    /tmp của container là tmpfs 16 MiB, nhỏ hơn một tệp media E2EE (tới 100 MiB):
+    tải dở là đầy, và bridge bị kill giữa chừng (RPC quá hạn) để lại tệp mồ côi làm
+    mọi lần khởi động bridge sau đó hỏng. Gọi trước khi chạy bridge nào: xoá sạch
+    nội dung cũ rồi đặt TMPDIR để bridge (Go) và Python ghi tệp tạm vào đây.
+    """
+    raw = (os.environ.get("FBCHAT_TMPDIR", "") if value is None else value).strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    path.chmod(0o700)  # thư mục có sẵn trên volume giữ quyền cũ
+    for child in path.iterdir():
+        if child.is_dir() and not child.is_symlink():
+            shutil.rmtree(child, ignore_errors=True)
+        else:
+            child.unlink(missing_ok=True)
+    os.environ["TMPDIR"] = str(path)
+    tempfile.tempdir = None  # tempfile đọc lại TMPDIR ở lần gọi sau
+    return path
+
+
 def only_account(value: str | None = None) -> str:
     """Chế độ một tài khoản (omi, D28: một container và một volume mỗi tài khoản): BOT_ACCOUNT là
     tài khoản duy nhất bot chạy và nhận lệnh. Trống: mọi tài khoản trong thư mục. main() đọc một lần."""
@@ -81,9 +106,16 @@ def only_account(value: str | None = None) -> str:
 MAX_ATTEMPTS = 5
 RETRY_BASE_SECONDS = 30.0
 RETRY_MAX_SECONDS = 600.0
-# Mất mạng / lỗi kết nối: không bao giờ bỏ tài khoản, thử lại tối đa mỗi 2 phút
-# để có mạng lại là tự kết nối (chỉ phiên hết hạn thật mới dừng).
+# Mất mạng (không tới được Facebook): không bao giờ bỏ tài khoản, thử lại tối đa mỗi
+# 2 phút để có mạng lại là tự kết nối. Tới được Facebook mà vẫn lỗi (bridge chết ngay
+# sau khi nối, Facebook từ chối đăng ký E2EE...) thì bỏ sau MAX_ATTEMPTS lần: mỗi lần
+# thử là một lần đăng nhập Facebook, thử mãi mỗi 2 phút dễ bị coi là bot (06/12/2026:
+# vòng lặp như vậy chạy 18 giờ, rồi tài khoản cùng IP bị checkpoint).
 OFFLINE_RETRY_SECONDS = 120.0
+# Số lần thư viện tự respawn bridge liên tiếp (mỗi lần là một lần nối Facebook) trước
+# khi báo lỗi cho supervisor. Mặc định của thư viện là vô hạn; bộ đếm về 0 sau 60 giây
+# chạy ổn, nên vài lần rớt mạng mỗi ngày không chạm tới giới hạn này.
+LIBRARY_MAX_RESPAWNS = 10
 FACEBOOK_PROBE_URL = "https://www.facebook.com/robots.txt"
 STABLE_AFTER_SECONDS = 600.0
 # File trạng thái cho Docker healthcheck; healthy khi mọi tài khoản là "running".
@@ -275,6 +307,9 @@ class AccountBot(SimpleBot):
         # tin đến hay báo "could not be decrypted". Lưu ra file (0600) theo tài khoản.
         self.listener.device_path = device_path
         self.listener.e2ee_memory_only = not E2EE_PERSIST
+        self.listener.reconnect_policy = ReconnectPolicy(
+            max_attempts=LIBRARY_MAX_RESPAWNS
+        )
         self._loop: asyncio.AbstractEventLoop | None = None
         self._reconnecting = False
         self._trace = open_trace(account)
@@ -654,7 +689,8 @@ async def supervise_account(
                 else max_attempts
             )
             expired = isinstance(error, SessionExpiredError)
-            if expired and attempt >= limit:
+            offline = not expired and await _is_offline_error(error, http_client)
+            if not offline and attempt >= limit:
                 set_account_state(name, "dropped")
                 log(
                     "multi",
@@ -664,10 +700,12 @@ async def supervise_account(
                 return False
             set_account_state(name, "retrying")
             delay = min(retry_base * 2 ** (attempt - 1), RETRY_MAX_SECONDS)
-            if not expired:
+            if offline:
                 delay = min(delay, OFFLINE_RETRY_SECONDS)
             counter = (
-                f"{attempt}/{limit}" if expired or attempt < limit else f"lần {attempt}"
+                f"{attempt}/{limit}"
+                if not offline or attempt < limit
+                else f"lần {attempt}"
             )
             log(
                 "multi",
@@ -675,6 +713,18 @@ async def supervise_account(
                 f"({counter}).",
             )
             await asyncio.sleep(delay)
+
+
+async def _is_offline_error(
+    error: BaseException, http_client: httpx.AsyncClient
+) -> bool:
+    """True khi lỗi là do mất mạng: thử lại mãi được vì không chạm tới Facebook."""
+    if describe_run_error(error)[0] == "network":
+        return True
+    try:
+        return not await facebook_reachable(http_client)
+    except Exception:  # noqa: BLE001 - không phân loại được thì coi như mất mạng
+        return True
 
 
 def _mark_running(name: str) -> None:
@@ -815,6 +865,7 @@ class AccountManager:
 
 async def main() -> None:
     install_labeled_log()
+    prepare_tmpdir()
     only = only_account()
     accounts = discover_accounts(ACCOUNTS_DIR, only)
     log(
