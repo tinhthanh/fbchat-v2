@@ -56,6 +56,8 @@ replace go.mau.fi/mautrix-meta => ./meta
 
 Build sẽ lỗi nếu thiếu thư mục `meta`.
 
+Ở fork này submodule trỏ tới [tinhthanh/meta](https://github.com/tinhthanh/meta), nhánh `fbchat-v2`: bản mautrix/meta đang ghim (`cea2e38`) cộng commit upstream `0896a57` "e2ee-register: register without fetching ICDC". Từ khoảng 06/12/2026, Facebook trả 404 cho `fb_icdc_fetch`, nên bản cũ không đăng ký được thiết bị E2EE. Không nâng thẳng lên upstream mới hơn vì bản đó cần `encoding/json/v2` (GOEXPERIMENT hoặc Go 1.27) và 264 commit chưa thử. Khi nâng meta thì bỏ fork, trỏ lại mautrix/meta.
+
 ---
 
 ## 📦 Yêu cầu
