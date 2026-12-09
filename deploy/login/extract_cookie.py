@@ -46,6 +46,9 @@ FORCE_LOGIN = os.environ.get("FORCE_LOGIN", "").lower() in {"1", "true", "yes"}
 PROFILE_DIR = Path(os.environ.get("CHROMIUM_PROFILE", "/tmp/chromium-profile"))
 REQUIRED_COOKIES = ("c_user", "xs")
 POLL_SECONDS = 3
+# Đăng nhập nhầm tài khoản khác: control.py đọc dòng log có dấu này làm lời báo cho nhân viên.
+WRONG_ACCOUNT_MARKER = "Sai tài khoản Facebook:"
+WRONG_ACCOUNT_EXIT = 3
 
 # Chromium Linux với --password-store=basic: PBKDF2("peanuts", "saltysalt", 1).
 _V10_KEY = hashlib.pbkdf2_hmac("sha1", b"peanuts", b"saltysalt", 1, 16)
@@ -59,13 +62,17 @@ def log(message: str) -> None:
     print(f"[login] {message}", flush=True)
 
 
-def _cookie_names(cookie_string: str) -> set[str]:
-    names = set()
+def _cookie_values(cookie_string: str) -> dict[str, str]:
+    values = {}
     for part in cookie_string.split(";"):
         name, sep, value = part.strip().partition("=")
         if sep and value:
-            names.add(name)
-    return names
+            values[name] = value
+    return values
+
+
+def _cookie_names(cookie_string: str) -> set[str]:
+    return set(_cookie_values(cookie_string))
 
 
 def _load_config() -> dict[str, Any]:
@@ -254,6 +261,9 @@ def main() -> int:
             "(đặt FORCE_LOGIN=1 để đăng nhập lại)."
         )
         return 0
+    # Tài khoản đã gắn với phiên (cookie cũ còn giữ khi phiên hết hạn): chỉ nhận lại đúng tài khoản đó.
+    bound = _cookie_values(existing).get("c_user", "")
+    bound = bound if bound.isdigit() else ""
 
     _start_display()
     log(f"Đăng nhập cho tài khoản {ACCOUNT!r}.")
@@ -282,6 +292,14 @@ def main() -> int:
             _stop(_browser, timeout=15)
         final = _read_facebook_cookies()
         cookies = final if _has_login(final) else cookies
+        if bound and cookies["c_user"] != bound:
+            # Một phiên chỉ một tài khoản Facebook: giữ cookie cũ, không ghi đè.
+            log(
+                f"{WRONG_ACCOUNT_MARKER} phiên này gắn với tài khoản Facebook ID {bound}, "
+                f"vừa đăng nhập tài khoản khác (ID {cookies['c_user']}). Hãy đăng nhập lại "
+                "đúng tài khoản đó. Muốn dùng tài khoản khác thì đăng nhập một phiên mới."
+            )
+            return WRONG_ACCOUNT_EXIT
         cookie_string = "; ".join(f"{k}={v}" for k, v in cookies.items()) + ";"
         _write_config(cookie_string)
         log(f"Đã lưu cookie ({len(cookies)} mục) vào {CONFIG_PATH}.")

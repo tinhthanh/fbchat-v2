@@ -80,10 +80,15 @@ def _set(
 # extract_cookie.py in dòng này khi thấy c_user/xs và đóng Chromium để ghi cookie
 # (~30 giây, noVNC hiện "Aw, Snap!"): giao diện ẩn trình duyệt và báo đang lưu.
 LOGIN_DETECTED_MARKER = "Đã phát hiện đăng nhập"
+# extract_cookie.py thoát với mã này khi đăng nhập một tài khoản Facebook khác tài khoản đã gắn
+# (không ghi cookie); dòng log có WRONG_ACCOUNT_MARKER là lời báo cho nhân viên.
+WRONG_ACCOUNT_MARKER = "Sai tài khoản Facebook:"
+WRONG_ACCOUNT_EXIT = 3
 
 
 def _watch(proc: subprocess.Popen[bytes], account: str) -> None:
     assert proc.stdout is not None
+    wrong_account = ""
     for raw in proc.stdout:  # log của extract_cookie.py (không chứa cookie)
         line = raw.decode("utf-8", "replace").rstrip()
         print(line, flush=True)
@@ -91,6 +96,8 @@ def _watch(proc: subprocess.Popen[bytes], account: str) -> None:
             with _lock:
                 if _proc is proc and _state["status"] == "running":
                     _set("saving", "Đã đăng nhập, đang lưu cookie (khoảng 30 giây)...")
+        if WRONG_ACCOUNT_MARKER in line:
+            wrong_account = line.split(WRONG_ACCOUNT_MARKER, 1)[1].strip()
     code = proc.wait()
     with _lock:
         if _proc is not proc:
@@ -98,6 +105,10 @@ def _watch(proc: subprocess.Popen[bytes], account: str) -> None:
         if code == 0:
             _set("success", "Đã lấy được cookie, tài khoản đang kết nối.")
             log(f"Phiên {account}: đăng nhập thành công.")
+        elif code == WRONG_ACCOUNT_EXIT and _state["status"] != "cancelled":
+            message = wrong_account or "đăng nhập nhầm tài khoản Facebook khác."
+            _set("error", message[:1].upper() + message[1:])
+            log(f"Phiên {account}: đăng nhập nhầm tài khoản khác, giữ cookie cũ.")
         elif _state["status"] != "cancelled":
             _set(
                 "error",

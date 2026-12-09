@@ -185,3 +185,23 @@ def test_handoff_writes_fanpage_web_to_the_clinics_volume(
     _wait(lambda: control.snapshot()["status"] == "success")
     assert not handoff.exists() or not any(handoff.iterdir())
     assert control.take_cookie("vetgo-test.owner") is None
+
+
+def test_wrong_account_is_reported_with_the_scripts_message(
+    fake_login: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    script = tmp_path / "wrong_account.py"
+    script.write_text(
+        "import sys\n"
+        "print('[login] Sai tài khoản Facebook: phiên này gắn với tài khoản Facebook ID 1, "
+        "vừa đăng nhập tài khoản khác (ID 2).', flush=True)\n"
+        "sys.exit(3)\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(control, "SCRIPT", script)
+    monkeypatch.setattr(control, "_vnc_ready", lambda: True)
+    control.start("vetgo-test.owner")
+    _wait(lambda: control.snapshot()["status"] == "error")
+    message = control.snapshot()["message"]
+    assert message.startswith("Phiên này gắn với tài khoản Facebook ID 1")
+    assert "ID 2" in message

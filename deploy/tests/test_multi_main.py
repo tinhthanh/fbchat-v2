@@ -356,6 +356,64 @@ async def test_account_manager_routes_cookie_restart_and_remove(
 
 
 @pytest.mark.asyncio
+async def test_cookie_of_another_facebook_account_is_refused(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, mock_dataFB: dict[str, Any]
+) -> None:
+    # Phiên cũ hết hạn: cookie đã lưu vẫn là của tài khoản 1.
+    _write_account(tmp_path, "lock-shop", cookies="c_user=1; xs=expired;")
+    # Kênh chỉ còn kho E2EE (cookie mất): chủ kho là tài khoản 5.
+    (tmp_path / "lock-phone").mkdir()
+    (tmp_path / "lock-phone" / "e2ee_device.json").write_text(
+        json.dumps({"jid_user": "5", "jid_device": 3}), encoding="utf-8"
+    )
+    started: list[str] = []
+    checked: list[str] = []
+
+    async def fake_supervise(name: str, *_: Any, **__: Any) -> bool:
+        started.append(name)
+        return True
+
+    async def fake_data_get_home(cookie: str) -> dict[str, Any] | None:
+        checked.append(cookie)
+        return mock_dataFB
+
+    monkeypatch.setattr(multi_main, "supervise_account", fake_supervise)
+    monkeypatch.setattr(multi_main, "dataGetHome", fake_data_get_home)
+    monkeypatch.setattr(multi_main, "_account_states", {})
+    monkeypatch.setattr(
+        multi_main,
+        "_account_profiles",
+        {"lock-shop": {"uid": "1", "displayName": "Chủ cũ"}},
+    )
+    manager = multi_main.AccountManager(tmp_path, object())  # type: ignore[arg-type]
+
+    other = json.dumps({"cookie": "c_user=2; xs=new;"}).encode()
+    status, body = await manager.handle("POST", "/accounts/lock-shop/cookie", other)
+    assert status == 409 and body["ok"] is False
+    assert "«Chủ cũ» (ID 1)" in body["message"] and "ID 2" in body["message"]
+    saved = json.loads(
+        (tmp_path / "lock-shop" / "config.json").read_text(encoding="utf-8")
+    )
+    assert saved["cookies"] == "c_user=1; xs=expired;"
+    assert checked == [] and started == []
+    history = multi_main.account_history("lock-shop", tmp_path / "lock-shop").list()
+    assert "ID 2" in history[-1]["message"]
+
+    other = json.dumps({"cookie": "c_user=6; xs=new;"}).encode()
+    status, _ = await manager.handle("POST", "/accounts/lock-phone/cookie", other)
+    assert status == 409
+    assert not (tmp_path / "lock-phone" / "config.json").exists()
+
+    same = json.dumps({"cookie": "c_user=1; xs=new;"}).encode()
+    assert (await manager.handle("POST", "/accounts/lock-shop/cookie", same))[0] == 200
+    same = json.dumps({"cookie": "c_user=5; xs=new;"}).encode()
+    assert (await manager.handle("POST", "/accounts/lock-phone/cookie", same))[0] == 200
+    await asyncio.sleep(0)
+    assert started == ["lock-shop", "lock-phone"]
+    await asyncio.gather(*manager.tasks.values())
+
+
+@pytest.mark.asyncio
 async def test_last_error_says_whether_to_sign_in_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+import importlib.util
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+_SPEC = importlib.util.spec_from_file_location(
+    "login_extract", Path(__file__).resolve().parents[1] / "login" / "extract_cookie.py"
+)
+assert _SPEC and _SPEC.loader
+extract: Any = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(extract)
+
+
+@pytest.fixture
+def login(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """main() không mở Chromium: trình duyệt "thấy" cookie trong browser["cookies"]."""
+    browser: dict[str, Any] = {"cookies": {}}
+    monkeypatch.setattr(extract, "CONFIG_PATH", tmp_path / "owner" / "config.json")
+    monkeypatch.setattr(extract, "FORCE_LOGIN", True)
+    monkeypatch.setattr(extract, "POLL_SECONDS", 0)
+    monkeypatch.setattr(extract, "_start_display", lambda: None)
+    monkeypatch.setattr(
+        extract, "_read_facebook_cookies", lambda: dict(browser["cookies"])
+    )
+    return browser
+
+
+def _saved() -> str:
+    return json.loads(extract.CONFIG_PATH.read_text(encoding="utf-8"))["cookies"]
+
+
+def test_relogin_with_another_account_keeps_the_old_cookie(
+    login: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    extract.CONFIG_PATH.parent.mkdir()
+    extract.CONFIG_PATH.write_text(
+        json.dumps({"cookies": "c_user=1; xs=old;"}), encoding="utf-8"
+    )
+    login["cookies"] = {"c_user": "2", "xs": "new"}
+
+    assert extract.main() == extract.WRONG_ACCOUNT_EXIT
+    assert _saved() == "c_user=1; xs=old;"
+    out = capsys.readouterr().out
+    assert extract.WRONG_ACCOUNT_MARKER in out and "ID 1" in out and "ID 2" in out
+
+    login["cookies"] = {"c_user": "1", "xs": "new"}
+    assert extract.main() == 0
+    assert _saved() == "c_user=1; xs=new;"
+
+
+def test_first_login_takes_any_account(login: dict[str, Any]) -> None:
+    login["cookies"] = {"c_user": "7", "xs": "x"}
+    assert extract.main() == 0
+    assert _saved() == "c_user=7; xs=x;"
