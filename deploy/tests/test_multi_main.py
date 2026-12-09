@@ -414,6 +414,28 @@ async def test_cookie_of_another_facebook_account_is_refused(
 
 
 @pytest.mark.asyncio
+async def test_session_is_handed_only_while_the_account_runs(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    _write_account(tmp_path, "share-shop", cookies="c_user=7; xs=live;")
+    _write_account(tmp_path, "share-dead", cookies="c_user=8; xs=old;")
+    monkeypatch.setattr(
+        multi_main,
+        "_account_states",
+        {"share-shop": "running", "share-dead": "dropped"},
+    )
+    manager = multi_main.AccountManager(tmp_path, object())  # type: ignore[arg-type]
+
+    status, body = await manager.handle("GET", "/accounts/share-shop/session", b"")
+    assert status == 200
+    assert body["cookie"] == "c_user=7; xs=live;" and body["uid"] == "7"
+    assert body["user_agent"] == multi_main.BROWSER_USER_AGENT
+    assert body["sec_ch_ua"] == multi_main.BROWSER_SEC_CH_UA
+    status, _ = await manager.handle("GET", "/accounts/share-dead/session", b"")
+    assert status == 409
+
+
+@pytest.mark.asyncio
 async def test_last_error_says_whether_to_sign_in_again(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:

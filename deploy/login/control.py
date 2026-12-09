@@ -43,7 +43,7 @@ TOKEN = os.environ.get("GATEWAY_TOKEN", "")
 SCRIPT = Path(__file__).with_name("extract_cookie.py")
 PROFILE_DIR = Path(os.environ.get("CHROMIUM_PROFILE", "/tmp/chromium-profile"))
 ACCOUNT_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
-MAX_BODY = 4096
+MAX_BODY = 16384  # /fbweb/import mang cả cookie Facebook
 VNC_PORT = 6080
 FBWEB_LOGINS_DIR = Path(os.environ.get("FBWEB_LOGINS_DIR", "/fbweb"))
 # Đặt rõ FBWEB_LOGINS_DIR: có volume phiên Fanpage Web gắn vào (bắt buộc khi giao cookie).
@@ -192,6 +192,61 @@ def take_cookie(account: str) -> str | None:
     return cookie if isinstance(cookie, str) and cookie.strip() else None
 
 
+def _cookie_user(cookie: str) -> str:
+    for part in cookie.split(";"):
+        name, _, value = part.strip().partition("=")
+        if name == "c_user" and value.isdigit():
+            return value
+    return ""
+
+
+def import_fbweb(account: str, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Phiên Fanpage Web lấy từ kênh Facebook cá nhân đang chạy (gateway lấy ở fb-bot): ghi
+    FBWEB_LOGINS_DIR/<tên>/config.json kèm danh tính trình duyệt của fb-bot, để agent dùng đúng
+    phiên đó mà không phải đăng nhập lại. Cùng luật một phiên một tài khoản như đăng nhập bằng
+    trình duyệt; only_existing: chỉ cập nhật phiên đã có (kênh cá nhân vừa đăng nhập lại).
+    """
+    if (HANDOFF_DIR is not None and not FBWEB_MOUNTED) or not FBWEB_LOGINS_DIR.is_dir():
+        return 501, {"error": "Chưa gắn volume phiên Fanpage Web cho fb-login-ui."}
+    cookie, ua, sec = (payload.get(k) for k in ("cookie", "user_agent", "sec_ch_ua"))
+    if not all(isinstance(v, str) and v.strip() for v in (cookie, ua, sec)):
+        return 400, {"error": "Thiếu cookie hoặc danh tính trình duyệt."}
+    uid = _cookie_user(cookie)
+    if not uid or "xs=" not in cookie:
+        return 400, {"error": "Cookie phải có c_user và xs."}
+    path = FBWEB_LOGINS_DIR / account / "config.json"
+    try:
+        config = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = None
+    if not isinstance(config, dict):
+        if payload.get("only_existing"):
+            return 404, {"error": "Chưa có phiên Fanpage Web này."}
+        config = {}
+    bound = _cookie_user(str(config.get("cookies") or ""))
+    if bound and bound != uid:
+        return 409, {
+            "error": f"Phiên Fanpage Web {account} gắn với tài khoản Facebook ID {bound}, "
+            f"kênh này là tài khoản khác (ID {uid})."
+        }
+    config.update(cookies=cookie.strip(), user_agent=ua, sec_ch_ua=sec)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(config, handle, indent=2, ensure_ascii=False)
+            handle.write("\n")
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    log(f"Đã nhận phiên Fanpage Web {account} từ kênh Facebook.")
+    return 200, {"ok": True}
+
+
 def stop() -> dict[str, Any]:
     with _lock:
         if _proc is not None and _proc.poll() is None:
@@ -236,7 +291,7 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(200, snapshot())
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path not in ("/session", "/session/cookie"):
+        if self.path not in ("/session", "/session/cookie", "/fbweb/import"):
             return self._reply(404, {"error": "not found"})
         if not self._authorized():
             return
@@ -250,6 +305,8 @@ class Handler(BaseHTTPRequestHandler):
         account = payload.get("account") if isinstance(payload, dict) else None
         if not isinstance(account, str) or not ACCOUNT_PATTERN.match(account):
             return self._reply(400, {"error": "Tên tài khoản không hợp lệ."})
+        if self.path == "/fbweb/import":
+            return self._reply(*import_fbweb(account, payload))
         if self.path == "/session/cookie":
             cookie = take_cookie(account)
             if cookie is None:
