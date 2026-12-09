@@ -38,6 +38,7 @@ from _core._console import configure_utf8_console
 from _core._permissions import set_private_file_permissions
 from _core._session import dataGetHome
 from _core._storage import FileSessionStorage
+from _core._utils import parse_cookie_string
 from _messaging._listening_e2ee import _format_exception_chain
 from _messaging._reconnect import ReconnectPolicy
 from main import DEFAULT_HTTP_TIMEOUT, SimpleBot, is_valid_datafb
@@ -561,6 +562,23 @@ def discover_accounts(root: Path, only: str = "") -> list[tuple[str, Path]]:
     return accounts
 
 
+def bound_facebook_id(account_dir: Path) -> str:
+    """ID Facebook kênh đã gắn: c_user của cookie đã lưu (giữ nguyên khi phiên hết hạn), không
+    có thì chủ kho E2EE (jid_user). "" nếu kênh chưa từng đăng nhập."""
+    cookie = FileSessionStorage(str(account_dir / "config.json"), key="cookies").load()
+    uid = parse_cookie_string(cookie or "").get("c_user", "")
+    if uid.isdigit():
+        return uid
+    try:
+        device = json.loads(
+            (account_dir / "e2ee_device.json").read_text(encoding="utf-8")
+        )
+    except (OSError, ValueError):
+        return ""
+    jid = device.get("jid_user") if isinstance(device, dict) else None
+    return jid if isinstance(jid, str) and jid.isdigit() else ""
+
+
 async def run_account(
     name: str,
     account_dir: Path,
@@ -805,11 +823,27 @@ class AccountManager:
         names = {p.partition("=")[0].strip() for p in cookie.split(";") if "=" in p}
         if not {"c_user", "xs"} <= names:
             return 400, "Cookie phải có c_user và xs."
+        account_dir = self.root / name
+        bound = bound_facebook_id(account_dir)
+        uid = parse_cookie_string(cookie).get("c_user", "")
+        if bound and uid != bound:
+            # Một kênh chỉ một tài khoản Facebook: tài khoản khác sẽ trả lời các hội thoại cũ
+            # và dùng lại kho E2EE của tài khoản trước. Đổi tài khoản thì gỡ kênh rồi thêm lại.
+            owner = (_account_profiles.get(name) or {}).get("displayName") or ""
+            owner = f"«{owner}» (ID {bound})" if owner else f"ID {bound}"
+            account_history(name, account_dir).record(
+                "manual", f"Từ chối đăng nhập bằng tài khoản Facebook khác (ID {uid})"
+            )
+            log("multi", f"Từ chối cookie của tài khoản khác cho {name}.")
+            return 409, (
+                f"Kênh này gắn với tài khoản Facebook {owner}, vừa đăng nhập tài khoản khác "
+                f"(ID {uid}). Hãy đăng nhập lại đúng tài khoản đó. Muốn đổi tài khoản thì gỡ "
+                "kênh rồi thêm lại."
+            )
         data_fb = await dataGetHome(cookie)
         gc.collect()
         if data_fb is None or not is_valid_datafb(data_fb):
             return 422, "Facebook không chấp nhận cookie này (hết hạn hoặc sai)."
-        account_dir = self.root / name
         account_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         config_path = account_dir / "config.json"
         FileSessionStorage(str(config_path), key="cookies").save(cookie.strip())
