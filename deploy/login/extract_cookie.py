@@ -96,6 +96,10 @@ def _write_config(cookie_string: str) -> None:
     config.setdefault("log_message_content", False)
     config.setdefault("debug_errors", False)
     config["cookies"] = cookie_string
+    # Phiên đăng nhập bằng trình duyệt này: agent Fanpage Web dùng danh tính của Chromium ở đây,
+    # không dùng danh tính fb-bot còn lại từ lần nhận phiên của kênh Facebook (control.py).
+    config.pop("user_agent", None)
+    config.pop("sec_ch_ua", None)
 
     CONFIG_PATH.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(

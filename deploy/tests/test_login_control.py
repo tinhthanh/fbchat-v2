@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 import time
 from pathlib import Path
@@ -205,3 +206,51 @@ def test_wrong_account_is_reported_with_the_scripts_message(
     message = control.snapshot()["message"]
     assert message.startswith("Phiên này gắn với tài khoản Facebook ID 1")
     assert "ID 2" in message
+
+
+def _import(account: str, **payload: Any) -> tuple[int, dict[str, Any]]:
+    body = {"cookie": "c_user=5; xs=a;", "user_agent": "UA141", "sec_ch_ua": "CH141"}
+    body.update(payload)
+    return control.import_fbweb(account, body)
+
+
+def test_fbweb_import_writes_the_session_with_the_bots_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    logins = tmp_path / "fbweb"
+    logins.mkdir()
+    monkeypatch.setattr(control, "FBWEB_LOGINS_DIR", logins)
+    monkeypatch.setattr(control, "HANDOFF_DIR", tmp_path / "handoff")
+    monkeypatch.setattr(control, "FBWEB_MOUNTED", True)
+
+    assert _import("vetgo-test.acc", only_existing=True)[0] == 404
+    assert _import("vetgo-test.acc")[0] == 200
+    path = logins / "vetgo-test.acc" / "config.json"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved == {
+        "cookies": "c_user=5; xs=a;",
+        "user_agent": "UA141",
+        "sec_ch_ua": "CH141",
+    }
+    assert path.stat().st_mode & 0o777 == 0o600
+
+    # Kênh vừa đăng nhập lại: cập nhật phiên đã có, giữ khoá tài khoản.
+    assert (
+        _import("vetgo-test.acc", cookie="c_user=5; xs=b;", only_existing=True)[0]
+        == 200
+    )
+    status, body = _import("vetgo-test.acc", cookie="c_user=6; xs=c;")
+    assert status == 409 and "ID 5" in body["error"] and "ID 6" in body["error"]
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["cookies"] == "c_user=5; xs=b;"
+    assert _import("vetgo-test.acc", cookie="xs=a;")[0] == 400
+    assert _import("vetgo-test.acc", user_agent="")[0] == 400
+
+
+def test_fbweb_import_needs_the_clinics_volume(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(control, "FBWEB_LOGINS_DIR", tmp_path / "fbweb")
+    monkeypatch.setattr(control, "HANDOFF_DIR", tmp_path / "handoff")
+    monkeypatch.setattr(control, "FBWEB_MOUNTED", False)
+    assert _import("vetgo-test.acc")[0] == 501

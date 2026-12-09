@@ -52,6 +52,21 @@ def test_relogin_with_another_account_keeps_the_old_cookie(
     assert _saved() == "c_user=1; xs=new;"
 
 
+def test_browser_login_drops_the_bots_identity(login: dict[str, Any]) -> None:
+    # Phiên từng nhận từ kênh Facebook (danh tính fb-bot), giờ đăng nhập lại bằng trình duyệt.
+    extract.CONFIG_PATH.parent.mkdir()
+    extract.CONFIG_PATH.write_text(
+        json.dumps(
+            {"cookies": "c_user=1; xs=old;", "user_agent": "UA", "sec_ch_ua": "CH"}
+        ),
+        encoding="utf-8",
+    )
+    login["cookies"] = {"c_user": "1", "xs": "new"}
+    assert extract.main() == 0
+    saved = json.loads(extract.CONFIG_PATH.read_text(encoding="utf-8"))
+    assert "user_agent" not in saved and "sec_ch_ua" not in saved
+
+
 def test_first_login_takes_any_account(login: dict[str, Any]) -> None:
     login["cookies"] = {"c_user": "7", "xs": "x"}
     assert extract.main() == 0

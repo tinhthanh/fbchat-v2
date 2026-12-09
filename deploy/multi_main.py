@@ -38,7 +38,7 @@ from _core._console import configure_utf8_console
 from _core._permissions import set_private_file_permissions
 from _core._session import dataGetHome
 from _core._storage import FileSessionStorage
-from _core._utils import parse_cookie_string
+from _core._utils import BROWSER_SEC_CH_UA, BROWSER_USER_AGENT, parse_cookie_string
 from _messaging._listening_e2ee import _format_exception_chain
 from _messaging._reconnect import ReconnectPolicy
 from main import DEFAULT_HTTP_TIMEOUT, SimpleBot, is_valid_datafb
@@ -852,6 +852,27 @@ class AccountManager:
         await self.restart(name)
         return 200, "ok"
 
+    def session(self, name: str) -> tuple[int, dict[str, Any]]:
+        """Phiên đang chạy của tài khoản cho Fanpage Web (omnichannel): cookie cùng danh tính trình
+        duyệt bot dùng, để agent nghe Trang bằng đúng phiên này thay vì bắt đăng nhập lại. Chỉ khi
+        tài khoản đang chạy (cookie còn sống); chỉ gateway gọi được (token)."""
+        if _account_states.get(name) != "running":
+            return 409, {
+                "error": "Tài khoản chưa kết nối, đăng nhập lại kênh Facebook trước."
+            }
+        config_path = self.root / name / "config.json"
+        cookie = FileSessionStorage(str(config_path), key="cookies").load() or ""
+        uid = parse_cookie_string(cookie).get("c_user", "")
+        if not uid.isdigit() or not parse_cookie_string(cookie).get("xs"):
+            return 409, {"error": "Tài khoản chưa có phiên Facebook hợp lệ."}
+        log("multi", f"Giao phiên của {name} cho Fanpage Web.")
+        return 200, {
+            "cookie": cookie,
+            "uid": uid,
+            "user_agent": BROWSER_USER_AGENT,
+            "sec_ch_ua": BROWSER_SEC_CH_UA,
+        }
+
     async def remove(self, name: str) -> None:
         await self.stop(name)
         shutil.rmtree(self.root / name, ignore_errors=True)
@@ -886,6 +907,8 @@ class AccountManager:
                 return 400, {"error": "Thiếu cookie."}
             status, message = await self.set_cookie(name, cookie)
             return status, {"ok": status == 200, "message": message}
+        if action == "session" and method == "GET":
+            return self.session(name)
         if action == "restart" and method == "POST":
             if not (self.root / name / "config.json").is_file():
                 return 404, {"error": "Chưa có tài khoản này."}
