@@ -243,7 +243,8 @@ def thread_ref(
     Chat thường mà bridge chưa biết loại thread (threadType 0: nhóm vừa tạo, bảng
     LSDeleteThenInsertThread chưa tới phiên đang chạy; thử thật 25/11/2026): chat 1-1 có
     threadKey là ID người kia, nên tin của người khác mà threadKey khác ID người gửi là nhóm.
-    Tin của chính tài khoản thì dựa vào `named` (bot đã biết tên thread: chỉ nhóm có tên)."""
+    Tin của chính tài khoản thì dựa vào `named` (bot đã biết tên thread: chỉ nhóm có tên).
+    """
     chat_jid = message.get("chatJid")
     if chat_jid:
         # Nhóm E2EE có JID dạng <id>@g.us; chat 1-1 là <id>@msgr.
@@ -539,7 +540,9 @@ class GatewayLink:
         # messageId -> {summary, sender, thread_id, is_group}: cho trích dẫn E2EE
         # (chỉ có messageId), sửa tin (threadId=0), thu hồi và reaction.
         self._recent: OrderedDict[str, dict[str, Any]] = OrderedDict()
-        self._recent_path: Path | None = None  # load_recent: tệp trên volume, None thì chỉ RAM
+        self._recent_path: Path | None = (
+            None  # load_recent: tệp trên volume, None thì chỉ RAM
+        )
         self._recent_save: asyncio.TimerHandle | None = None
         self._bot_sent: OrderedDict[str, None] = OrderedDict()
         self._pending: list[dict[str, Any]] = []
@@ -1057,6 +1060,33 @@ class GatewayLink:
         own_id = str(getattr(bot, "dataFB", {}).get("FacebookID") or "")
         return thread_ref(message, own_id, named)
 
+    async def _owner_thread_fields(
+        self,
+        account: str,
+        bot: _Bot,
+        message: dict[str, Any],
+        thread_id: str,
+        is_group: bool,
+    ) -> dict[str, Any]:
+        """Tên, ảnh hội thoại cho tin chủ tài khoản tự gửi: gateway tạo hội thoại khi chủ tài khoản
+        nhắn trước cho người chưa có trong hộp thư. 1-1 tra người nhận (ID trong thread_id),
+        không dùng người gửi (chính chủ tài khoản)."""
+        raw = _raw(message)
+        if is_group:
+            group = await self._e2ee_group_info(account, bot, thread_id)
+            return {
+                "thread_name": raw.get("threadName") or group.get("name", ""),
+                "thread_avatar": group.get("picture", ""),
+            }
+        peer = thread_id.split(":", 1)[-1].split("@", 1)[0]
+        name, avatar = await self._user_profile(bot, peer if peer.isdigit() else "")
+        return {
+            "thread_name": raw.get("threadName")
+            or name
+            or (f"Facebook {peer}" if peer.isdigit() else ""),
+            "thread_avatar": avatar,
+        }
+
     async def forward_owner(
         self, account: str, bot: _Bot, message: dict[str, Any]
     ) -> None:
@@ -1091,11 +1121,16 @@ class GatewayLink:
                 text,
                 str(message.get("messageID") or ""),
                 files,
-                (
-                    {"quote": quote, "quote_id": self._quote_id(message)}
-                    if quote
-                    else None
-                ),
+                {
+                    **(
+                        {"quote": quote, "quote_id": self._quote_id(message)}
+                        if quote
+                        else {}
+                    ),
+                    **await self._owner_thread_fields(
+                        account, bot, message, thread_id, is_group
+                    ),
+                },
             )
 
     async def handle_meta(self, account: str, bot: _Bot, event: dict[str, Any]) -> None:
