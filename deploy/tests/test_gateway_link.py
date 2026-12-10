@@ -111,7 +111,10 @@ def test_thread_ref_new_regular_group_without_thread_type() -> None:
     group_own = {"userID": "100", "raw": {"threadId": 1162826139730460}}
     assert thread_ref(group_own, own_id="100", named=True)[1] is True
     # Loại thread đã biết thì giữ nguyên, kể cả khi gợi ý khác.
-    assert thread_ref({"userID": "615", "raw": {"threadId": 1, "threadType": 1}}, "100")[1] is False
+    assert (
+        thread_ref({"userID": "615", "raw": {"threadId": 1, "threadType": 1}}, "100")[1]
+        is False
+    )
 
 
 @pytest.mark.asyncio
@@ -122,7 +125,14 @@ async def test_new_regular_group_goes_to_gateway_as_group(
     link, calls = _recording_link()
     bot = _Bot()
     await link.forward(
-        "acc1", bot, {"messageID": "g1", "userID": "615", "body": "chào nhóm", "raw": {"threadId": 9001}}
+        "acc1",
+        bot,
+        {
+            "messageID": "g1",
+            "userID": "615",
+            "body": "chào nhóm",
+            "raw": {"threadId": 9001},
+        },
     )
     inbound = [c[1] for c in calls if c[0] == "/v1/inbound"]
     assert inbound[-1]["thread_id"] == "thread:9001" and inbound[-1]["is_group"] is True
@@ -568,7 +578,12 @@ def test_describe_attachment_location_link_sticker() -> None:
         == "📍 Vị trí: Quán\nhttps://maps.google.com/?q=10.77,106.7"
     )
     # Vĩ độ 0 (ghim trên xích đạo) vẫn là toạ độ, không phải "thiếu toạ độ".
-    equator = {"type": "location", "latitude": 0, "longitude": 40.861588, "description": "Damajale, Kenya"}
+    equator = {
+        "type": "location",
+        "latitude": 0,
+        "longitude": 40.861588,
+        "description": "Damajale, Kenya",
+    }
     assert describe_attachment(equator).endswith("?q=0,40.861588")
     link = {
         "type": "link",
@@ -641,7 +656,14 @@ async def test_quote_prefers_the_remembered_message_over_the_reply_snippet(
     link, calls = _recording_link()
     bot = _Bot()
     await link.forward(
-        "acc1", bot, {"messageID": "m1", "userID": "7", "body": "mèo nôn", "raw": {"threadId": 9001}}
+        "acc1",
+        bot,
+        {
+            "messageID": "m1",
+            "userID": "7",
+            "body": "mèo nôn",
+            "raw": {"threadId": 9001},
+        },
     )
     await link.forward(
         "acc1",
@@ -1575,7 +1597,6 @@ async def test_agent_reaction_goes_through_the_bridge(
     )[0] == 404
 
 
-
 @pytest.mark.asyncio
 async def test_read_marks_the_latest_customer_message(
     monkeypatch: pytest.MonkeyPatch,
@@ -1610,13 +1631,9 @@ async def test_read_marks_the_latest_customer_message(
     assert bridge.calls[-1] == ("markRead", {"threadId": 55, "watermarkTs": 0})
     # Chưa có tin nào của khách trong chat: 409, không gọi bridge.
     calls = len(bridge.calls)
-    assert (await link.read({"account": "acc1", "thread_id": "e2ee:8@msgr"}))[
-        0
-    ] == 409
+    assert (await link.read({"account": "acc1", "thread_id": "e2ee:8@msgr"}))[0] == 409
     assert (await link.read({"account": "acc1", "thread_id": "x"}))[0] == 400
-    assert (await link.read({"account": "nope", "thread_id": "e2ee:7@msgr"}))[
-        0
-    ] == 404
+    assert (await link.read({"account": "nope", "thread_id": "e2ee:7@msgr"}))[0] == 404
     assert len(bridge.calls) == calls
 
 
@@ -1764,7 +1781,8 @@ async def test_quote_memory_survives_a_restart(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     """Bộ nhớ trích dẫn ghi xuống volume: sau khi bot khởi động lại, trích dẫn tới tin cũ
-    vẫn có nội dung (trước đây "không còn trong bộ nhớ của bot", thử thật 24/11/2026)."""
+    vẫn có nội dung (trước đây "không còn trong bộ nhớ của bot", thử thật 24/11/2026).
+    """
     monkeypatch.setattr(gateway_link._get_user_info, "func", _names)
     monkeypatch.setattr(gateway_link, "RECENT_STORE_DELAY", 0.01)
     store = tmp_path / "data" / "quotes.json"
@@ -1773,10 +1791,14 @@ async def test_quote_memory_survives_a_restart(
     bot = _Bot()
     for mid, body in (("m1", "mèo nôn"), ("m2", "chó ho")):
         await link.forward(
-            "acc1", bot, {"messageID": mid, "userID": "7", "body": body, "chatJid": "7@msgr"}
+            "acc1",
+            bot,
+            {"messageID": mid, "userID": "7", "body": body, "chatJid": "7@msgr"},
         )
     await link.forward(
-        "acc2", bot, {"messageID": "x1", "userID": "8", "body": "khác", "chatJid": "8@msgr"}
+        "acc2",
+        bot,
+        {"messageID": "x1", "userID": "8", "body": "khác", "chatJid": "8@msgr"},
     )
     await asyncio.sleep(0.05)
     assert store.exists() and (store.stat().st_mode & 0o777) == 0o600
@@ -1815,7 +1837,15 @@ def test_quote_memory_ignores_a_broken_file(tmp_path: Path) -> None:
         json.dumps(
             {
                 "recent": [
-                    ["acc1:m1", {"summary": "ok", "sender": "A", "junk": [1], "is_group": False}],
+                    [
+                        "acc1:m1",
+                        {
+                            "summary": "ok",
+                            "sender": "A",
+                            "junk": [1],
+                            "is_group": False,
+                        },
+                    ],
                     ["acc1:m2", "không phải dict"],
                     ["thiếu"],
                 ]
@@ -1864,3 +1894,30 @@ def test_error_detail_drops_urls_and_truncates() -> None:
     assert error_detail(ValueError()) == "ValueError"
     assert error_detail(RuntimeError("x" * 500)).endswith("…")
     assert len(error_detail(RuntimeError("x" * 500))) < 330
+
+
+@pytest.mark.asyncio
+async def test_owner_message_carries_the_recipients_name_and_picture() -> None:
+    """Chủ tài khoản nhắn trước cho người chưa có hội thoại: ghi chú kèm tên, ảnh người nhận
+    (không phải chủ tài khoản) để gateway tạo hội thoại."""
+    link, calls = _recording_link()
+    bot = _Bot()
+    link.bots["acc1"] = bot  # type: ignore[assignment]
+    seen: list[str] = []
+
+    async def profile(_bot: Any, user_id: str) -> tuple[str, str]:
+        seen.append(user_id)
+        return (f"Khách {user_id}", f"https://av/{user_id}") if user_id else ("", "")
+
+    link._user_profile = profile  # type: ignore[method-assign]
+    await link.forward_owner(
+        "acc1",
+        bot,
+        {"messageID": "o1", "userID": "100", "body": "chào bạn", "chatJid": "55@msgr"},
+    )
+    events = [c[1] for c in calls if c[0] == "/v1/event"]
+    assert len(events) == 1
+    assert events[0]["kind"] == "owner_message" and events[0]["is_group"] is False
+    assert events[0]["thread_name"] == "Khách 55"
+    assert events[0]["thread_avatar"] == "https://av/55"
+    assert seen == ["55"]
