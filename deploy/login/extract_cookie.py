@@ -44,6 +44,10 @@ SCREEN = os.environ.get("SCREEN_SIZE", "1280x800")
 VNC_PASSWORD = os.environ.get("VNC_PASSWORD", "")
 FORCE_LOGIN = os.environ.get("FORCE_LOGIN", "").lower() in {"1", "true", "yes"}
 PROFILE_DIR = Path(os.environ.get("CHROMIUM_PROFILE", "/tmp/chromium-profile"))
+# Extension báo bước đăng nhập đang hiện cho control.py (QR, mật khẩu, xác minh); không có thì chạy như cũ.
+PAGE_EXTENSION = Path(
+    os.environ.get("PAGE_EXTENSION", "/usr/local/share/fb-login-page-ext")
+)
 REQUIRED_COOKIES = ("c_user", "xs")
 POLL_SECONDS = 3
 # Đăng nhập nhầm tài khoản khác: control.py đọc dòng log có dấu này làm lời báo cho nhân viên.
@@ -173,7 +177,11 @@ def _start_display() -> None:
     _spawn(*vnc_args)
     _spawn("websockify", "--web", "/usr/share/novnc", "6080", "localhost:5900")
 
-    _browser = _spawn(
+    _browser = _spawn(*_chromium_args())
+
+
+def _chromium_args() -> list[str]:
+    args = [
         "chromium-browser",
         # Docker seccomp mặc định chặn namespace sandbox của Chromium.
         "--no-sandbox",
@@ -187,8 +195,17 @@ def _start_display() -> None:
         "--password-store=basic",
         f"--user-data-dir={PROFILE_DIR}",
         "--start-maximized",
-        f"--app={LOGIN_URL}",
-    )
+        # Trang Facebook tiếng Việt như nhân viên thấy trên điện thoại.
+        "--lang=vi-VN",
+    ]
+    if (PAGE_EXTENSION / "manifest.json").is_file():
+        args += [
+            # Từ Chromium 137 --load-extension tắt mặc định; extension chỉ đọc trang, không tự động hoá gì.
+            "--disable-features=DisableLoadExtensionCommandLineSwitch",
+            f"--load-extension={PAGE_EXTENSION}",
+            f"--disable-extensions-except={PAGE_EXTENSION}",
+        ]
+    return [*args, f"--app={LOGIN_URL}"]
 
 
 def _cookie_db() -> Path | None:

@@ -25,6 +25,8 @@ RUN apk add --no-cache \
         > /etc/chromium/policies/managed/fbchat.json
 
 COPY --chmod=0755 extract_cookie.py control.py /usr/local/bin/
+# Extension báo bước đăng nhập đang hiện (QR, mật khẩu, xác minh) cho control.py.
+COPY page-ext /usr/local/share/fb-login-page-ext
 
 USER fbchat
 WORKDIR /home/fbchat

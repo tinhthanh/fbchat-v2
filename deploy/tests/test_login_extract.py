@@ -71,3 +71,23 @@ def test_first_login_takes_any_account(login: dict[str, Any]) -> None:
     login["cookies"] = {"c_user": "7", "xs": "x"}
     assert extract.main() == 0
     assert _saved() == "c_user=7; xs=x;"
+
+
+def test_chromium_loads_the_page_extension_when_present(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(extract, "PAGE_EXTENSION", tmp_path / "missing")
+    args = extract._chromium_args()
+    assert not any(a.startswith("--load-extension") for a in args)
+    assert args[-1].startswith("--app=") and "--lang=vi-VN" in args
+
+    ext = tmp_path / "ext"
+    ext.mkdir()
+    (ext / "manifest.json").write_text("{}")
+    monkeypatch.setattr(extract, "PAGE_EXTENSION", ext)
+    args = extract._chromium_args()
+    assert f"--load-extension={ext}" in args
+    assert f"--disable-extensions-except={ext}" in args
+    assert "--disable-features=DisableLoadExtensionCommandLineSwitch" in args
+    assert not any("remote-debugging" in a or "enable-automation" in a for a in args)
+    assert args[-1].startswith("--app=")

@@ -18,7 +18,10 @@ target "facebook" không ghi vào volume của bot mà vào LOGIN_HANDOFF_DIR/<t
 Ở chế độ này target "fbweb" chỉ nhận khi FBWEB_LOGINS_DIR được đặt rõ (omi-host gắn volume phiên
 Fanpage Web của phòng khám ở đó, omnichannel docs/plan-omi-fbweb-sms.md): thư mục /fbweb có sẵn trong
 image, không gắn volume thì cookie nằm trong container và mất khi container bị xoá.
-Không bao giờ in cookie ra log.
+Bước đăng nhập đang hiện (omnichannel: màn đăng nhập Facebook từng bước): extension page-ext trong Chromium
+báo về 127.0.0.1:6078 POST /page {kind: qr|login|verify|other, qr, code}; GET /session thêm "page" khi trang
+còn báo (QR và mã để app hiện ngay, không phải mở khung trình duyệt; verify thì app mở khung để người dùng làm).
+Cổng 6078 chỉ nghe trong container. Không bao giờ in cookie, QR hay mã ra log.
 """
 
 from __future__ import annotations
@@ -51,6 +54,14 @@ FBWEB_MOUNTED = "FBWEB_LOGINS_DIR" in os.environ
 _handoff = os.environ.get("LOGIN_HANDOFF_DIR", "")
 HANDOFF_DIR: Path | None = Path(_handoff) if _handoff else None
 TARGETS = ("facebook", "fbweb")
+PAGE_PORT = int(os.environ.get("PAGE_PORT", "6078"))
+PAGE_KINDS = ("qr", "login", "verify", "other")
+# Extension nhắc lại mỗi 10 giây; quá lâu không báo (Chromium đang đóng, trang treo) thì thôi coi là còn.
+PAGE_FRESH_SECONDS = 25
+MAX_PAGE_BODY = 262144
+# QR chưa vẽ xong là PNG trắng vài KB: chưa coi là có QR.
+MIN_QR_LENGTH = 4000
+CODE_PATTERN = re.compile(r"^[A-Z0-9]{3,4}(?:-[A-Z0-9]{3,4}){2,3}$")
 
 _lock = threading.Lock()
 _proc: subprocess.Popen[bytes] | None = None
@@ -61,6 +72,8 @@ _state: dict[str, Any] = {
     "message": "",
     "at": 0.0,
 }
+# Bước đăng nhập extension báo gần nhất của phiên đang chạy ({kind, at, qr, code}); xoá khi phiên đổi.
+_page: dict[str, Any] = {}
 
 
 def log(message: str) -> None:
@@ -115,6 +128,7 @@ def _watch(proc: subprocess.Popen[bytes], account: str) -> None:
                 f"Phiên đăng nhập kết thúc (mã {code}), có thể đã hết thời gian.",
             )
             log(f"Phiên {account}: kết thúc với mã {code}.")
+        _page.clear()
         shutil.rmtree(PROFILE_DIR, ignore_errors=True)
 
 
@@ -131,9 +145,41 @@ def snapshot() -> dict[str, Any]:
     trước lúc đó sẽ nhận trang lỗi và không tự tải lại)."""
     with _lock:
         state = dict(_state)
+        page = dict(_page)
     if state["status"] == "running" and not _vnc_ready():
         state.update(status="starting", message="Đang mở trình duyệt...")
+    if (
+        state["status"] in ("running", "starting")
+        and page
+        and time.time() - page["at"] < PAGE_FRESH_SECONDS
+    ):
+        state["page"] = {k: v for k, v in page.items() if k != "at"}
     return state
+
+
+def set_page(payload: Any) -> bool:
+    """Bước đăng nhập extension vừa báo; False nếu không hợp lệ hay không có phiên đang chạy."""
+    if not isinstance(payload, dict) or payload.get("kind") not in PAGE_KINDS:
+        return False
+    page: dict[str, Any] = {"kind": payload["kind"], "at": time.time()}
+    if page["kind"] == "qr":
+        qr, code = payload.get("qr"), payload.get("code")
+        if (
+            isinstance(qr, str)
+            and qr.startswith("data:image/png;base64,")
+            and MIN_QR_LENGTH <= len(qr) <= MAX_PAGE_BODY
+            and isinstance(code, str)
+            and CODE_PATTERN.match(code)
+        ):
+            page.update(qr=qr, code=code)
+        else:
+            page["kind"] = "login"  # QR chưa vẽ xong: như trang chỉ có form
+    with _lock:
+        if _proc is None or _proc.poll() is not None or _state["status"] != "running":
+            return False
+        _page.clear()
+        _page.update(page)
+    return True
 
 
 def start(account: str, target: str = "facebook") -> tuple[int, dict[str, Any]]:
@@ -157,6 +203,7 @@ def start(account: str, target: str = "facebook") -> tuple[int, dict[str, Any]]:
                 env["CONFIG_PATH"] = str(FBWEB_LOGINS_DIR / account / "config.json")
             elif HANDOFF_DIR is not None:
                 env["CONFIG_PATH"] = str(HANDOFF_DIR / account / "config.json")
+            _page.clear()
             _proc = subprocess.Popen(
                 [sys.executable, str(SCRIPT)],
                 env=env,
@@ -257,6 +304,7 @@ def stop() -> dict[str, Any]:
             except subprocess.TimeoutExpired:
                 _proc.kill()
             log(f"Đã huỷ phiên của {_state['account']}.")
+        _page.clear()
         shutil.rmtree(PROFILE_DIR, ignore_errors=True)
         return dict(_state)
 
@@ -325,11 +373,35 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(200, stop())
 
 
+class PageHandler(BaseHTTPRequestHandler):
+    """POST /page từ extension trong Chromium (chỉ nghe 127.0.0.1, không cần token)."""
+
+    server_version = "fb-login-page"
+
+    def log_message(self, *_: Any) -> None:
+        pass
+
+    def do_POST(self) -> None:  # noqa: N802
+        length = int(self.headers.get("Content-Length") or 0)
+        if self.path != "/page" or length > MAX_PAGE_BODY + 1024:
+            self.send_response(404 if self.path != "/page" else 413)
+            self.end_headers()
+            return
+        try:
+            payload = json.loads(self.rfile.read(length) or b"{}")
+        except ValueError:
+            payload = None
+        self.send_response(204 if set_page(payload) else 409)
+        self.end_headers()
+
+
 def main() -> int:
     if len(TOKEN) < 32:
         log("GATEWAY_TOKEN phải dài ít nhất 32 ký tự.")
         return 1
     signal.signal(signal.SIGTERM, lambda *_: (stop(), sys.exit(0)))
+    pages = ThreadingHTTPServer(("127.0.0.1", PAGE_PORT), PageHandler)
+    threading.Thread(target=pages.serve_forever, daemon=True).start()
     server = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     log(f"Chờ yêu cầu đăng nhập tại :{PORT}/session")
     server.serve_forever()
