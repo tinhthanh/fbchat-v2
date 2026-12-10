@@ -84,6 +84,52 @@ def test_session_lifecycle(fake_login: Path, monkeypatch: pytest.MonkeyPatch) ->
     assert control.snapshot()["account"] == "shop1"
 
 
+QR_PNG = "data:image/png;base64," + "A" * 5000
+
+
+def test_page_state_reaches_the_session_only_while_running(
+    fake_login: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(control, "_page", {})
+    monkeypatch.setattr(control, "_vnc_ready", lambda: True)
+    assert not control.set_page(
+        {"kind": "qr", "qr": QR_PNG, "code": "QSA-ASG-DGIE"}
+    )  # chưa có phiên
+
+    control.start("shop1")
+    assert "page" not in control.snapshot()
+    assert control.set_page({"kind": "qr", "qr": QR_PNG, "code": "QSA-ASG-DGIE"})
+    assert control.snapshot()["page"] == {
+        "kind": "qr",
+        "qr": QR_PNG,
+        "code": "QSA-ASG-DGIE",
+    }
+
+    # QR chưa vẽ xong, mã lạ, ảnh không phải PNG: chỉ là trang đăng nhập.
+    for bad in (
+        {"kind": "qr", "qr": "data:image/png;base64,AAAA", "code": "QSA-ASG-DGIE"},
+        {"kind": "qr", "qr": QR_PNG, "code": "<b>x</b>"},
+        {
+            "kind": "qr",
+            "qr": "javascript:alert(1)" + "A" * 5000,
+            "code": "QSA-ASG-DGIE",
+        },
+    ):
+        assert control.set_page(bad)
+        assert control.snapshot()["page"] == {"kind": "login"}
+    assert control.set_page({"kind": "verify", "path": "/checkpoint/1"})
+    assert control.snapshot()["page"] == {"kind": "verify"}
+    assert not control.set_page({"kind": "evil"})
+
+    # Trang thôi báo (Chromium treo, đang đóng): không còn coi là đang hiện.
+    control._page["at"] -= control.PAGE_FRESH_SECONDS + 1
+    assert "page" not in control.snapshot()
+
+    control.set_page({"kind": "verify"})
+    control.stop()
+    assert "page" not in control.snapshot() and control._page == {}
+
+
 def test_cancel_stops_browser(
     fake_login: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
