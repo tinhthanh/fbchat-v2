@@ -91,3 +91,9 @@ def test_chromium_loads_the_page_extension_when_present(
     assert "--disable-features=DisableLoadExtensionCommandLineSwitch" in args
     assert not any("remote-debugging" in a or "enable-automation" in a for a in args)
     assert args[-1].startswith("--app=")
+
+
+def test_openbox_draws_no_window_decorations() -> None:
+    # App vẽ khung trình duyệt bên ngoài: cửa sổ Chromium không viền, phóng to.
+    assert "<decor>no</decor>" in extract.OPENBOX_CONFIG
+    assert "<maximized>yes</maximized>" in extract.OPENBOX_CONFIG

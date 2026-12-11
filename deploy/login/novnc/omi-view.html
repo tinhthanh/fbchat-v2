@@ -1,0 +1,73 @@
+<!doctype html>
+<!--
+  Màn hình trình duyệt đăng nhập cho app omi ("máy tính đám mây"): chỉ có màn hình, không thanh trạng thái
+  như vnc_lite.html. App vẽ khung trình duyệt bên ngoài và nói chuyện với trang này qua postMessage:
+    trang -> app: {source: "omi-vnc", state: "connecting" | "connected" | "disconnected"}
+    app -> trang: {source: "omi-vnc", cmd: "reconnect" | "keyboard"}
+  "keyboard": điện thoại không có bàn phím thật; ô nhập ẩn nhận chữ rồi gửi phím vào trình duyệt.
+  Query: path (websockify, như vnc_lite.html).
+-->
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>omi</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; }
+  #screen { position: absolute; inset: 0; }
+  #kbd { position: absolute; left: -1000px; top: 0; width: 1px; height: 1px; opacity: 0; }
+</style>
+</head>
+<body>
+<div id="screen"></div>
+<textarea id="kbd" autocapitalize="off" autocomplete="off" autocorrect="off" spellcheck="false"></textarea>
+<script type="module">
+import RFB from './core/rfb.js';
+import KeyTable from './core/input/keysym.js';
+import keysyms from './core/input/keysymdef.js';
+
+const param = (name, fallback) => new URLSearchParams(location.search).get(name) ?? fallback;
+const path = param('path', 'websockify');
+const url = (location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host + '/' + path;
+const tell = (state) => parent.postMessage({ source: 'omi-vnc', state }, '*');
+let rfb = null;
+
+function connect() {
+  if (rfb) {
+    try { rfb.disconnect(); } catch { /* đã đóng */ }
+  }
+  tell('connecting');
+  rfb = new RFB(document.getElementById('screen'), url);
+  rfb.scaleViewport = true;
+  rfb.background = '#ffffff';
+  rfb.addEventListener('connect', () => tell('connected'));
+  rfb.addEventListener('disconnect', () => tell('disconnected'));
+}
+
+// Bàn phím điện thoại: gõ vào ô ẩn, gửi từng ký tự; xoá, Enter, Tab bằng phím riêng.
+const kbd = document.getElementById('kbd');
+kbd.addEventListener('input', () => {
+  for (const ch of kbd.value) {
+    const sym = keysyms.lookup(ch.codePointAt(0));
+    if (sym) rfb?.sendKey(sym);
+  }
+  kbd.value = '';
+});
+kbd.addEventListener('keydown', (e) => {
+  const map = { Backspace: KeyTable.XK_BackSpace, Enter: KeyTable.XK_Return, Tab: KeyTable.XK_Tab, Escape: KeyTable.XK_Escape };
+  if (map[e.key]) {
+    e.preventDefault();
+    rfb?.sendKey(map[e.key]);
+  }
+});
+
+window.addEventListener('message', (e) => {
+  if (e.source !== parent || e.data?.source !== 'omi-vnc') return;
+  if (e.data.cmd === 'reconnect') connect();
+  if (e.data.cmd === 'keyboard') kbd.focus();
+});
+
+connect();
+</script>
+</body>
+</html>

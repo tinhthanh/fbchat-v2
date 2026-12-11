@@ -25,6 +25,8 @@ RUN apk add --no-cache \
         > /etc/chromium/policies/managed/fbchat.json
 
 COPY --chmod=0755 extract_cookie.py control.py /usr/local/bin/
+# Màn hình cho app omi: chỉ màn hình, không thanh trạng thái (novnc/omi-view.html).
+COPY novnc/omi-view.html /usr/share/novnc/omi-view.html
 # Extension báo bước đăng nhập đang hiện (QR, mật khẩu, xác minh) cho control.py.
 COPY page-ext /usr/local/share/fb-login-page-ext
 
