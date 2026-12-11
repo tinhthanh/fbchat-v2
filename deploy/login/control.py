@@ -22,6 +22,11 @@ Bước đăng nhập đang hiện (omnichannel: màn đăng nhập Facebook t�
 báo về 127.0.0.1:6078 POST /page {kind: qr|login|verify|other, qr, code}; GET /session thêm "page" khi trang
 còn báo (QR và mã để app hiện ngay, không phải mở khung trình duyệt; verify thì app mở khung để người dùng làm).
 Cổng 6078 chỉ nghe trong container. Không bao giờ in cookie, QR hay mã ra log.
+
+Khung "máy tính đám mây" của app (thanh tab, thanh địa chỉ như trình duyệt thật): extension báo POST /nav
+{host, path, secure, title, loading, zoom} (đường dẫn không có query); GET /session thêm "nav". App gửi lệnh
+POST /session/command {account, action: reload|back|zoom_in|zoom_out|zoom_reset} (token gateway); extension
+nhận lệnh trong câu trả lời của lần báo /page kế tiếp (mỗi giây).
 """
 
 from __future__ import annotations
@@ -62,6 +67,9 @@ MAX_PAGE_BODY = 262144
 # QR chưa vẽ xong là PNG trắng vài KB: chưa coi là có QR.
 MIN_QR_LENGTH = 4000
 CODE_PATTERN = re.compile(r"^[A-Z0-9]{3,4}(?:-[A-Z0-9]{3,4}){2,3}$")
+HOST_PATTERN = re.compile(r"^[a-z0-9.-]{1,253}$")
+COMMANDS = ("reload", "back", "zoom_in", "zoom_out", "zoom_reset")
+MAX_COMMANDS = 5
 
 _lock = threading.Lock()
 _proc: subprocess.Popen[bytes] | None = None
@@ -74,6 +82,9 @@ _state: dict[str, Any] = {
 }
 # Bước đăng nhập extension báo gần nhất của phiên đang chạy ({kind, at, qr, code}); xoá khi phiên đổi.
 _page: dict[str, Any] = {}
+# Tab đang mở (extension báo): địa chỉ, tiêu đề, đang tải, zoom; lệnh của app chờ extension lấy.
+_nav: dict[str, Any] = {}
+_commands: list[str] = []
 
 
 def log(message: str) -> None:
@@ -129,6 +140,8 @@ def _watch(proc: subprocess.Popen[bytes], account: str) -> None:
             )
             log(f"Phiên {account}: kết thúc với mã {code}.")
         _page.clear()
+        _nav.clear()
+        _commands.clear()
         shutil.rmtree(PROFILE_DIR, ignore_errors=True)
 
 
@@ -154,13 +167,79 @@ def snapshot() -> dict[str, Any]:
         and time.time() - page["at"] < PAGE_FRESH_SECONDS
     ):
         state["page"] = {k: v for k, v in page.items() if k != "at"}
+    with _lock:
+        nav = dict(_nav)
+    if state["status"] in ("running", "starting") and nav:
+        state["nav"] = {k: v for k, v in nav.items() if k != "at"}
     return state
+
+
+def _running() -> bool:
+    return _proc is not None and _proc.poll() is None and _state["status"] == "running"
+
+
+def set_nav(payload: Any) -> bool:
+    """Địa chỉ, tiêu đề tab extension báo; False nếu không có phiên đang chạy hay dữ liệu lạ."""
+    if not isinstance(payload, dict):
+        return False
+    host = str(payload.get("host") or "").lower()
+    path = str(payload.get("path") or "").split("?", 1)[0].split("#", 1)[0]
+    if host and not HOST_PATTERN.match(host):
+        return False
+    try:
+        zoom = min(5.0, max(0.25, float(payload.get("zoom") or 1)))
+    except (TypeError, ValueError):
+        zoom = 1.0
+    nav = {
+        "host": host,
+        "path": path[:200] if host else "",
+        "secure": bool(payload.get("secure")),
+        "title": str(payload.get("title") or "")[:120],
+        "loading": bool(payload.get("loading")),
+        "zoom": round(zoom, 2),
+    }
+    with _lock:
+        if not _running():
+            return False
+        _nav.clear()
+        _nav.update(nav)
+    return True
+
+
+def queue_command(account: str, action: str) -> tuple[int, dict[str, Any]]:
+    """Lệnh của app cho trình duyệt đang mở của account (tải lại, trở lại, zoom)."""
+    if action not in COMMANDS:
+        return 400, {"error": "Lệnh không hợp lệ."}
+    with _lock:
+        if not _running() or _state["account"] != account:
+            return 409, {
+                "error": "Không có trình duyệt đăng nhập đang mở cho tài khoản này."
+            }
+        if len(_commands) >= MAX_COMMANDS:
+            return 429, {"error": "Đang chờ trình duyệt làm các lệnh trước."}
+        _commands.append(action)
+    return 202, {"ok": True}
+
+
+def take_commands() -> list[str]:
+    with _lock:
+        out = list(_commands)
+        _commands.clear()
+    return out
 
 
 def set_page(payload: Any) -> bool:
     """Bước đăng nhập extension vừa báo; False nếu không hợp lệ hay không có phiên đang chạy."""
     if not isinstance(payload, dict) or payload.get("kind") not in PAGE_KINDS:
         return False
+    if payload.get("same"):
+        # Extension hỏi lệnh mỗi giây mà trang không đổi: giữ QR đã có, chỉ làm mới giờ.
+        with _lock:
+            if not _running():
+                return False
+            if _page.get("kind") == payload["kind"]:
+                _page["at"] = time.time()
+                return True
     page: dict[str, Any] = {"kind": payload["kind"], "at": time.time()}
     if page["kind"] == "qr":
         qr, code = payload.get("qr"), payload.get("code")
@@ -204,6 +283,8 @@ def start(account: str, target: str = "facebook") -> tuple[int, dict[str, Any]]:
             elif HANDOFF_DIR is not None:
                 env["CONFIG_PATH"] = str(HANDOFF_DIR / account / "config.json")
             _page.clear()
+            _nav.clear()
+            _commands.clear()
             _proc = subprocess.Popen(
                 [sys.executable, str(SCRIPT)],
                 env=env,
@@ -305,6 +386,8 @@ def stop() -> dict[str, Any]:
                 _proc.kill()
             log(f"Đã huỷ phiên của {_state['account']}.")
         _page.clear()
+        _nav.clear()
+        _commands.clear()
         shutil.rmtree(PROFILE_DIR, ignore_errors=True)
         return dict(_state)
 
@@ -339,7 +422,12 @@ class Handler(BaseHTTPRequestHandler):
             self._reply(200, snapshot())
 
     def do_POST(self) -> None:  # noqa: N802
-        if self.path not in ("/session", "/session/cookie", "/fbweb/import"):
+        if self.path not in (
+            "/session",
+            "/session/cookie",
+            "/session/command",
+            "/fbweb/import",
+        ):
             return self._reply(404, {"error": "not found"})
         if not self._authorized():
             return
@@ -355,6 +443,10 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(400, {"error": "Tên tài khoản không hợp lệ."})
         if self.path == "/fbweb/import":
             return self._reply(*import_fbweb(account, payload))
+        if self.path == "/session/command":
+            return self._reply(
+                *queue_command(account, str(payload.get("action") or ""))
+            )
         if self.path == "/session/cookie":
             cookie = take_cookie(account)
             if cookie is None:
@@ -381,18 +473,34 @@ class PageHandler(BaseHTTPRequestHandler):
     def log_message(self, *_: Any) -> None:
         pass
 
+    def _empty(self, status: int) -> None:
+        self.send_response(status)
+        self.end_headers()
+
     def do_POST(self) -> None:  # noqa: N802
         length = int(self.headers.get("Content-Length") or 0)
-        if self.path != "/page" or length > MAX_PAGE_BODY + 1024:
-            self.send_response(404 if self.path != "/page" else 413)
-            self.end_headers()
-            return
+        if self.path not in ("/page", "/nav"):
+            return self._empty(404)
+        if length > MAX_PAGE_BODY + 1024:
+            return self._empty(413)
         try:
             payload = json.loads(self.rfile.read(length) or b"{}")
         except ValueError:
             payload = None
-        self.send_response(204 if set_page(payload) else 409)
+        if self.path == "/nav":
+            return self._empty(204 if set_nav(payload) else 409)
+        if not set_page(payload):
+            return self._empty(409)
+        commands = take_commands()
+        if not commands:
+            return self._empty(204)
+        # Lệnh của app tới extension trong câu trả lời của lần báo trang.
+        data = json.dumps({"commands": commands}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
         self.end_headers()
+        self.wfile.write(data)
 
 
 def main() -> int:

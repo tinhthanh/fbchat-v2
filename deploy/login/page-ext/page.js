@@ -55,11 +55,20 @@
   function tick() {
     const state = detect();
     const key = JSON.stringify(state);
-    // Gửi khi đổi, và nhắc lại mỗi 10 giây để control.py biết trang vẫn đang mở.
-    if (key === last && Date.now() - lastSent < 10000) return;
+    // Gửi khi đổi; không đổi thì vẫn hỏi mỗi giây một lần (lệnh của app tới qua câu trả lời), nhưng không kèm
+    // ảnh QR (nặng) nếu QR không đổi.
+    if (key === last && Date.now() - lastSent < 10000) {
+      try {
+        chrome.runtime.sendMessage({ kind: state.kind, path: state.path, same: true });
+      } catch {
+        // extension vừa tải lại
+      }
+      return;
+    }
     last = key;
     lastSent = Date.now();
     try {
+      // Gửi cả khi không đổi (mỗi giây một lần, nhẹ): câu trả lời mang lệnh của app (tải lại, zoom...).
       chrome.runtime.sendMessage(state);
     } catch {
       // Extension vừa tải lại: lần sau gửi tiếp.

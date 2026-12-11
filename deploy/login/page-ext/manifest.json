@@ -2,15 +2,26 @@
   "manifest_version": 3,
   "name": "fb-login page state",
   "version": "1.0",
-  "description": "Reports which Facebook login step is on screen (QR, password, verification) to the login service on localhost.",
+  "description": "Reports the Facebook login step (QR, password, verification) and the tab's address to the login service on localhost; runs the app's reload / back / zoom commands.",
   "content_scripts": [
     {
-      "matches": ["https://*.facebook.com/*"],
-      "js": ["page.js"],
+      "matches": [
+        "https://*.facebook.com/*"
+      ],
+      "js": [
+        "page.js"
+      ],
       "run_at": "document_idle",
       "all_frames": false
     }
   ],
-  "background": { "service_worker": "bg.js" },
-  "host_permissions": ["http://127.0.0.1:6078/*"]
+  "background": {
+    "service_worker": "bg.js"
+  },
+  "host_permissions": [
+    "http://127.0.0.1:6078/*"
+  ],
+  "permissions": [
+    "tabs"
+  ]
 }

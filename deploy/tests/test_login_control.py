@@ -130,6 +130,57 @@ def test_page_state_reaches_the_session_only_while_running(
     assert "page" not in control.snapshot() and control._page == {}
 
 
+def test_nav_and_commands_for_the_cloud_browser(
+    fake_login: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(control, "_page", {})
+    monkeypatch.setattr(control, "_nav", {})
+    monkeypatch.setattr(control, "_commands", [])
+    monkeypatch.setattr(control, "_vnc_ready", lambda: True)
+    assert control.queue_command("shop1", "reload")[0] == 409  # chưa có phiên
+    assert not control.set_nav({"host": "www.facebook.com", "path": "/login"})
+
+    control.start("shop1")
+    nav = {
+        "host": "www.facebook.com",
+        "path": "/checkpoint/1?token=secret#x",
+        "secure": True,
+        "title": "Kiểm tra bảo mật",
+        "loading": False,
+        "zoom": 1.25,
+    }
+    assert control.set_nav(nav)
+    assert control.snapshot()["nav"] == {
+        "host": "www.facebook.com",
+        "path": "/checkpoint/1",  # không query, không fragment
+        "secure": True,
+        "title": "Kiểm tra bảo mật",
+        "loading": False,
+        "zoom": 1.25,
+    }
+    assert not control.set_nav({"host": "evil host/../"})
+
+    # Lệnh của app: chỉ cho đúng tài khoản đang đăng nhập, lệnh biết trước, tối đa 5 lệnh chờ.
+    assert control.queue_command("other", "reload")[0] == 409
+    assert control.queue_command("shop1", "rm -rf")[0] == 400
+    assert control.queue_command("shop1", "reload")[0] == 202
+    assert control.queue_command("shop1", "zoom_in")[0] == 202
+    assert control.take_commands() == ["reload", "zoom_in"]
+    assert control.take_commands() == []
+    for _ in range(control.MAX_COMMANDS):
+        control.queue_command("shop1", "zoom_out")
+    assert control.queue_command("shop1", "zoom_out")[0] == 429
+
+    # Extension hỏi lại khi trang không đổi: giữ QR đã có.
+    control.set_page({"kind": "qr", "qr": QR_PNG, "code": "QSA-ASG-DGIE"})
+    assert control.set_page({"kind": "qr", "same": True})
+    assert control.snapshot()["page"]["code"] == "QSA-ASG-DGIE"
+
+    control.stop()
+    assert control._nav == {} and control._commands == []
+    assert "nav" not in control.snapshot()
+
+
 def test_cancel_stops_browser(
     fake_login: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

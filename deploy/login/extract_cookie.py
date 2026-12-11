@@ -58,6 +58,14 @@ WRONG_ACCOUNT_EXIT = 3
 _V10_KEY = hashlib.pbkdf2_hmac("sha1", b"peanuts", b"saltysalt", 1, 16)
 _IV = b" " * 16
 
+OPENBOX_CONFIG = """<?xml version="1.0" encoding="UTF-8"?>
+<openbox_config xmlns="http://openbox.org/3.4/rc">
+  <applications>
+    <application class="*"><decor>no</decor><maximized>yes</maximized></application>
+  </applications>
+</openbox_config>
+"""
+
 _procs: list[subprocess.Popen[bytes]] = []
 _browser: subprocess.Popen[bytes] | None = None
 
@@ -149,8 +157,11 @@ def _start_display() -> None:
     width, height = SCREEN.split("x")
     _spawn("Xvfb", ":99", "-screen", "0", f"{width}x{height}x24", "-nolisten", "tcp")
     time.sleep(1)
-    # Không có window manager thì click không chuyển focus bàn phím giữa các cửa sổ.
-    _spawn("openbox")
+    # Không có window manager thì click không chuyển focus bàn phím giữa các cửa sổ. Không viền, phóng to:
+    # app vẽ khung trình duyệt bên ngoài ("máy tính đám mây"), màn hình chỉ còn trang.
+    config = Path(tempfile.mkdtemp()) / "rc.xml"
+    config.write_text(OPENBOX_CONFIG, encoding="utf-8")
+    _spawn("openbox", "--config-file", str(config))
 
     vnc_args = [
         "x11vnc",
