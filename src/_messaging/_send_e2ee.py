@@ -51,6 +51,7 @@ from _messaging._listening_e2ee import (
     DELIVERY_STATUS_UNKNOWN,
     _BridgeProcess,
     _resolve_binary,
+    _validate_proxy,
     parse_cookie_string,
     listeningE2EEEvent,
     _REQUIRED_COOKIES,
@@ -142,11 +143,16 @@ class api:
         device_path: Optional[str] = None,
         e2ee_memory_only: bool = True,
         binary_path: Optional[str] = None,
+        proxy: Optional[str] = None,
     ) -> None:
 
         if listener is None and dataFB is None:
             raise ValueError(
                 "Phải truyền `listener=` (reuse) HOẶC `dataFB=` (standalone)."
+            )
+        if listener is not None and proxy:
+            raise ValueError(
+                "`proxy=` chỉ dùng cho standalone; khi reuse, đặt proxy trên listener."
             )
         if listener is not None and dataFB is not None:
             raise ValueError("Truyền `listener=` HOẶC `dataFB=`, không được cả hai.")
@@ -160,6 +166,7 @@ class api:
         self.device_path = device_path
         self.e2ee_memory_only = e2ee_memory_only
         self._binary_path_override = binary_path
+        self.proxy = _validate_proxy(proxy)
         self._bridge: Optional[_BridgeProcess] = None
         self._connected = False
 
@@ -227,6 +234,8 @@ class api:
             device_path = _resolve_device_path(self.device_path)
             if device_path:
                 cfg["devicePath"] = device_path
+            if self.proxy:
+                cfg["proxy"] = self.proxy
 
             bridge.call_blocking("newClient", cfg)
             info = bridge.call_blocking("connect", timeout=timeout)

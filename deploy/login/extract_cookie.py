@@ -32,6 +32,9 @@ from typing import Any
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxy_relay import ProxyRelay, parse_proxy  # noqa: E402
+
 ACCOUNT = os.environ.get("ACCOUNT", "default")
 if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}", ACCOUNT):
     sys.exit(f"[login] Tên tài khoản không hợp lệ: {ACCOUNT!r}")
@@ -48,6 +51,8 @@ PROFILE_DIR = Path(os.environ.get("CHROMIUM_PROFILE", "/tmp/chromium-profile"))
 PAGE_EXTENSION = Path(
     os.environ.get("PAGE_EXTENSION", "/usr/local/share/fb-login-page-ext")
 )
+# Cửa ra của tài khoản (omnichannel D45): Chromium ra Facebook qua proxy này, không bao giờ nối thẳng.
+FB_PROXY = os.environ.get("FB_PROXY", "")
 REQUIRED_COOKIES = ("c_user", "xs")
 POLL_SECONDS = 3
 # Đăng nhập nhầm tài khoản khác: control.py đọc dòng log có dấu này làm lời báo cho nhân viên.
@@ -68,6 +73,7 @@ OPENBOX_CONFIG = """<?xml version="1.0" encoding="UTF-8"?>
 
 _procs: list[subprocess.Popen[bytes]] = []
 _browser: subprocess.Popen[bytes] | None = None
+_relay: ProxyRelay | None = None
 
 
 def log(message: str) -> None:
@@ -188,10 +194,19 @@ def _start_display() -> None:
     _spawn(*vnc_args)
     _spawn("websockify", "--web", "/usr/share/novnc", "6080", "localhost:5900")
 
-    _browser = _spawn(*_chromium_args())
+    _browser = _spawn(*_chromium_args(_start_relay()))
 
 
-def _chromium_args() -> list[str]:
+def _start_relay() -> str | None:
+    """Relay loopback tới cửa ra (proxy_relay.py); None khi không có FB_PROXY."""
+    global _relay
+    if not parse_proxy(FB_PROXY):
+        return None
+    _relay = ProxyRelay(FB_PROXY).start()
+    return _relay.url
+
+
+def _chromium_args(proxy_url: str | None = None) -> list[str]:
     args = [
         "chromium-browser",
         # Docker seccomp mặc định chặn namespace sandbox của Chromium.
@@ -215,6 +230,13 @@ def _chromium_args() -> list[str]:
             "--disable-features=DisableLoadExtensionCommandLineSwitch",
             f"--load-extension={PAGE_EXTENSION}",
             f"--disable-extensions-except={PAGE_EXTENSION}",
+        ]
+    if proxy_url:
+        args += [
+            f"--proxy-server={proxy_url}",
+            # WebRTC (STUN qua UDP) và QUIC không đi qua proxy HTTP: tắt để trang không thấy IP máy chủ.
+            "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
+            "--disable-quic",
         ]
     return [*args, f"--app={LOGIN_URL}"]
 
@@ -285,6 +307,13 @@ def _has_login(cookies: dict[str, str]) -> bool:
 
 def main() -> int:
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        parse_proxy(FB_PROXY)
+    except ValueError as error:
+        log(
+            f"FB_PROXY không dùng được ({error}); không mở trình duyệt để khỏi đăng nhập bằng IP máy chủ."
+        )
+        return 2
 
     existing = str(_load_config().get("cookies") or "")
     if not FORCE_LOGIN and all(n in _cookie_names(existing) for n in REQUIRED_COOKIES):

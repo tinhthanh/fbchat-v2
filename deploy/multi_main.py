@@ -43,6 +43,7 @@ from _messaging._listening_e2ee import _format_exception_chain
 from _messaging._reconnect import ReconnectPolicy
 from main import DEFAULT_HTTP_TIMEOUT, SimpleBot, is_valid_datafb
 
+from fb_proxy import configure_proxy, proxy_host
 from connection_history import (
     HISTORY_FILE,
     SESSION_CAUSES,
@@ -148,6 +149,8 @@ TRACE_MAX_BYTES = 20 << 20
 UNDECRYPTABLE_GRACE_SECONDS = 15.0
 ARRIVED_IDS_MAX = 2048
 _gateway: GatewayLink | None = None
+# FB_PROXY đã kiểm (fb_proxy.py); main() đặt trước khi tạo client HTTP nào.
+_fb_proxy: str | None = None
 
 _account_states: dict[str, str] = {}
 # tên tài khoản -> {"uid", "displayName", "avatar"}: hiển thị ở trang "Tài khoản kênh".
@@ -311,6 +314,8 @@ class AccountBot(SimpleBot):
         self.listener.reconnect_policy = ReconnectPolicy(
             max_attempts=LIBRARY_MAX_RESPAWNS
         )
+        # Bridge (HTTP, socket, E2EE, media) ra mạng qua cùng cửa ra với httpx.
+        self.listener.proxy = _fb_proxy
         self._loop: asyncio.AbstractEventLoop | None = None
         self._reconnecting = False
         self._trace = open_trace(account)
@@ -923,6 +928,10 @@ class AccountManager:
 async def main() -> None:
     install_labeled_log()
     prepare_tmpdir()
+    global _fb_proxy
+    _fb_proxy = configure_proxy()
+    if _fb_proxy:
+        log("multi", f"Ra mạng Facebook qua proxy {proxy_host(_fb_proxy)}.")
     only = only_account()
     accounts = discover_accounts(ACCOUNTS_DIR, only)
     log(

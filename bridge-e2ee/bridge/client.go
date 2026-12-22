@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -21,7 +22,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/rs/zerolog"
-	"go.mau.fi/util/exhttp"
 	"go.mau.fi/whatsmeow"
 	"go.mau.fi/whatsmeow/proto/waAdv"
 	"go.mau.fi/whatsmeow/store"
@@ -78,6 +78,8 @@ type Client struct {
 	recentE2EEMessagesMu sync.Mutex
 	recentE2EESweep      int64
 	connectionStatusMu   sync.RWMutex
+	// proxyURL: ClientConfig.Proxy, nil without a proxy (proxy.go).
+	proxyURL *url.URL
 	// tokenRefreshMu, tokensRefreshedAt: reloading the page tokens for HTTP (reload_tokens.go).
 	tokenRefreshMu    sync.Mutex
 	tokensRefreshedAt time.Time
@@ -95,6 +97,10 @@ type ClientConfig struct {
 	DeviceData     string            `json:"deviceData,omitempty"`     // JSON string of device data (optional, takes priority over DevicePath)
 	E2EEMemoryOnly bool              `json:"e2eeMemoryOnly,omitempty"` // If true, E2EE state is stored in memory only (no file, no events)
 	LogLevel       string            `json:"logLevel"`
+	// Proxy: HTTP CONNECT proxy ("http://[user:pass@]host:port") for every
+	// connection to Meta (messagix HTTP and socket, E2EE socket, media). Empty
+	// keeps the previous behaviour.
+	Proxy string `json:"proxy,omitempty"`
 }
 
 type e2eeConnectOperations struct {
@@ -147,14 +153,25 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 	logger := zerolog.New(newRedactingLogWriter(console)).With().Timestamp().Logger()
 	installSignalLog(logger)
 
+	proxyURL, err := parseProxy(cfg.Proxy)
+	if err != nil {
+		return nil, err
+	}
+	settings, err := clientSettings(proxyURL)
+	if err != nil {
+		return nil, fmt.Errorf("invalid proxy: %w", err)
+	}
+	if proxyURL != nil {
+		logger.Info().Str("proxy_host", proxyURL.Host).Msg("Using proxy for Meta connections")
+	}
+
 	// Create messagix client
 	msgClient := messagix.NewClient(cks, logger, &messagix.Config{
-		ClientSettings: exhttp.ClientSettings{},
+		ClientSettings: settings,
 	})
 
 	// Create device store
 	var deviceStore *DeviceStore
-	var err error
 	if cfg.E2EEMemoryOnly {
 		// Memory only mode - no persistence
 		deviceStore, err = NewDeviceStoreMemoryOnly()
@@ -191,6 +208,7 @@ func NewClient(cfg *ClientConfig) (*Client, error) {
 		recentMessages:     make(map[string]recentMessageEvent),
 		recentE2EEMessages: make(map[string]int64),
 		decryptFailures:    newDecryptFailures(),
+		proxyURL:           proxyURL,
 	}
 
 	// Set callback for device data changes (only when using deviceData mode)
@@ -280,7 +298,13 @@ func (c *Client) Connect() (_ *UserInfo, _ *InitialData, err error) {
 // ConnectE2EE sets up and connects the E2EE client
 func (c *Client) ConnectE2EE() error {
 	return c.connectE2EE(e2eeConnectOperations{
-		prepare: c.Messagix.PrepareE2EEClient,
+		prepare: func() (*whatsmeow.Client, error) {
+			e2eeClient, err := c.Messagix.PrepareE2EEClient()
+			if err == nil {
+				applyE2EEProxy(e2eeClient, c.proxyURL)
+			}
+			return e2eeClient, err
+		},
 		register: func() error {
 			return annotateICDCError(c.Messagix.RegisterE2EE(c.ctx, c.FBID))
 		},

@@ -77,6 +77,15 @@ Raise `BOT_MEMORY_LIMIT` when adding many accounts or sending large media, becau
 
 Environment variables (shell or `.env`): `ACCOUNT`, `FORCE_LOGIN`, `LOGIN_TIMEOUT` (seconds, default 900), `VNC_PASSWORD`, `BOT_ADMINS` (comma-separated IDs), `BOT_PREFIX`, `BOT_CPUS`, `BOT_MEMORY_LIMIT`.
 
+## 🌐 Egress (`FB_PROXY`)
+
+With `FB_PROXY=http://[user:pass@]host:port` (an HTTP CONNECT proxy), every connection the bot makes to Facebook goes through the proxy, so Facebook sees the proxy's IP (omnichannel: the clinic's reception PC, `docs/plan-fb-egress.md`) instead of the server's. One proxy per process: run one account per container (`BOT_ACCOUNT`) when accounts egress from different places.
+
+- **Bot**: `multi_main.py` sets the process's `HTTPS_PROXY`/`HTTP_PROXY` (every `httpx.AsyncClient`, including the library's own clients and the session keeper) and passes `proxy` to the bridge (HTTP, socket, E2EE, media). `NO_PROXY` holds only the `GATEWAY_URL` host and loopback. Logs show only the proxy's `host:port`.
+- **Login browser**: `extract_cookie.py` starts a relay on `127.0.0.1:<random port>` (`login/proxy_relay.py`) that adds `Proxy-Authorization` and forwards `CONNECT` to the proxy, because Chromium does not accept proxy credentials on its command line; Chromium runs with `--proxy-server` pointing at the relay, with non-proxied WebRTC UDP and QUIC disabled. `control.py` takes `"proxy"` in `POST /session` (the account's egress; `""` means no proxy) and falls back to the container's `FB_PROXY`.
+- **Never connects directly**: an invalid `FB_PROXY` stops the bot and keeps the browser closed. An unreachable proxy counts as offline for the bot (it retries forever instead of dropping the account after 5 attempts), and the relay answers `502` to Chromium.
+- Moving a running account onto a proxy changes its IP once: try it with a test account first.
+
 ## 🛡️ Security
 
 - noVNC binds to `127.0.0.1` only. The Chromium profile lives on tmpfs and is discarded when the container stops.

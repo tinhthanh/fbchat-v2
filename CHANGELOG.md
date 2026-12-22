@@ -19,6 +19,10 @@ phiên bản tuân theo [Semantic Versioning](https://semver.org/lang/vi/).
 
 ### Added
 
+- Proxy cho bridge: `newClient` nhận `proxy` (HTTP CONNECT), áp cho messagix (HTTP và socket),
+  whatsmeow (socket E2EE, media) và `downloadMedia`; Python `listeningE2EEEvent(proxy=...)` và
+  sender E2EE standalone. Giá trị sai thì lỗi, không nối thẳng. / Bridge proxy: `newClient` takes
+  `proxy` (HTTP CONNECT) for every Meta connection; Python `listeningE2EEEvent(proxy=...)`.
 - Bridge RPC `getCookies` trả cookie hiện tại của phiên (messagix cập nhật từ
   Set-Cookie); Python `listeningE2EEEvent.get_cookies()` /
   `get_cookies_blocking()` (bridge cũ không có method thì trả `{}`).

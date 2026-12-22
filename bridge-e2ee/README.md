@@ -195,7 +195,8 @@ RPC `newClient` nhận:
   "platform": "facebook",
   "logLevel": "none",
   "e2eeMemoryOnly": true,
-  "devicePath": "optional/path/to/device-state"
+  "devicePath": "optional/path/to/device-state",
+  "proxy": "http://user:pass@proxy-host:8080"
 }
 ```
 
@@ -206,6 +207,7 @@ RPC `newClient` nhận:
 | `logLevel` | `debug`, `trace`, `warn`, `error`, `none` |
 | `e2eeMemoryOnly` | Không persist E2EE device state khi `true` |
 | `devicePath` | Path state khi persistence được bật |
+| `proxy` | Tuỳ chọn. Proxy HTTP CONNECT (`http` hoặc `https`, có cổng, không path) cho messagix (HTTP và socket), whatsmeow (socket E2EE và media) và `downloadMedia`. Sai thì `newClient` lỗi, không nối thẳng. Không có thì giữ như cũ (whatsmeow vẫn đọc `https_proxy` của môi trường). Log chỉ ghi `proxy_host`, không ghi mật khẩu |
 
 File tại `devicePath` có thể chứa trạng thái thiết bị và phiên mã hóa. Hãy bảo vệ nó như cookie: không commit hoặc chia sẻ.
 
