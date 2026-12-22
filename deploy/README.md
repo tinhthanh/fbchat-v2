@@ -77,6 +77,15 @@ Tăng `BOT_MEMORY_LIMIT` khi thêm nhiều tài khoản hoặc gửi media lớn
 
 Biến môi trường (shell hoặc `.env`): `ACCOUNT`, `FORCE_LOGIN`, `LOGIN_TIMEOUT` (giây, mặc định 900), `VNC_PASSWORD`, `BOT_ADMINS` (ID cách nhau bằng dấu phẩy), `BOT_PREFIX`, `BOT_CPUS`, `BOT_MEMORY_LIMIT`.
 
+## 🌐 Cửa ra mạng (`FB_PROXY`)
+
+Đặt `FB_PROXY=http://[user:pass@]host:port` (proxy HTTP CONNECT) thì mọi kết nối tới Facebook của bot đi qua proxy, để Facebook thấy IP của proxy (omnichannel: máy lễ tân của phòng khám, `docs/plan-fb-egress.md`) thay vì IP máy chủ. Một tiến trình một proxy: chạy mỗi tài khoản một container (`BOT_ACCOUNT`) nếu các tài khoản ra mạng ở nơi khác nhau.
+
+- **Bot**: `multi_main.py` đặt `HTTPS_PROXY`/`HTTP_PROXY` của tiến trình (mọi `httpx.AsyncClient`, cả client của thư viện và session keeper) và truyền `proxy` cho bridge (HTTP, socket, E2EE, media). `NO_PROXY` chỉ gồm host của `GATEWAY_URL` và loopback. Log chỉ ghi `host:port` của proxy.
+- **Trình duyệt đăng nhập**: `extract_cookie.py` mở relay `127.0.0.1:<cổng ngẫu nhiên>` (`login/proxy_relay.py`) gắn `Proxy-Authorization` rồi chuyển tiếp `CONNECT` lên proxy, vì Chromium không nhận mật khẩu proxy trên dòng lệnh; Chromium chạy với `--proxy-server` trỏ relay, tắt WebRTC UDP ngoài proxy và QUIC. `control.py` nhận `"proxy"` trong `POST /session` (cửa ra của tài khoản; `""` là không proxy), không gửi thì dùng `FB_PROXY` của container.
+- **Không bao giờ nối thẳng**: `FB_PROXY` sai thì bot dừng và trình duyệt không mở. Proxy không nối được thì bot coi như mất mạng (thử lại mãi, không bỏ tài khoản sau 5 lần) và relay trả `502` cho Chromium.
+- Chuyển một tài khoản đang chạy sang proxy là đổi IP một lần: thử bằng tài khoản thử trước.
+
 ## 🛡️ Bảo mật
 
 - noVNC chỉ bind `127.0.0.1`. Profile Chromium nằm trên tmpfs và mất khi container dừng.

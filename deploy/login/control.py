@@ -1,8 +1,10 @@
 """Dịch vụ trình duyệt đăng nhập Facebook theo yêu cầu (trang "Tài khoản kênh").
 
 Chạy thường trực nhưng chỉ bật Chromium/noVNC khi gateway yêu cầu:
-  POST   /session  {"account": "<tên>", "target": "facebook" | "fbweb"}
+  POST   /session  {"account": "<tên>", "target": "facebook" | "fbweb", "proxy"?: "http://..."}
                                           -> chạy extract_cookie.py (FORCE_LOGIN=1)
+  "proxy": cửa ra của tài khoản (omnichannel D45), Chromium ra Facebook qua đó; "" là không proxy;
+  không gửi thì dùng FB_PROXY của container.
   GET    /session                         -> {"account", "target", "status", "message"}
   DELETE /session                         -> dừng phiên đang chạy
 noVNC (cổng 6080) chỉ tồn tại khi có phiên; gateway proxy nó sau khi kiểm tra quyền
@@ -45,6 +47,9 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from proxy_relay import parse_proxy  # noqa: E402
 
 PORT = int(os.environ.get("CONTROL_PORT", "6079"))
 TOKEN = os.environ.get("GATEWAY_TOKEN", "")
@@ -261,7 +266,10 @@ def set_page(payload: Any) -> bool:
     return True
 
 
-def start(account: str, target: str = "facebook") -> tuple[int, dict[str, Any]]:
+def start(
+    account: str, target: str = "facebook", proxy: str | None = None
+) -> tuple[int, dict[str, Any]]:
+    """proxy: cửa ra của tài khoản (omnichannel D45); None thì dùng FB_PROXY của container (có thể trống)."""
     global _proc
     if target == "fbweb" and HANDOFF_DIR is not None and not FBWEB_MOUNTED:
         return 400, {
@@ -274,6 +282,8 @@ def start(account: str, target: str = "facebook") -> tuple[int, dict[str, Any]]:
         if not running:
             shutil.rmtree(PROFILE_DIR, ignore_errors=True)
             env = {**os.environ, "ACCOUNT": account, "FORCE_LOGIN": "1"}
+            if proxy is not None:
+                env["FB_PROXY"] = proxy
             if target == "fbweb":
                 if not FBWEB_LOGINS_DIR.is_dir():
                     return 501, {
@@ -456,7 +466,15 @@ class Handler(BaseHTTPRequestHandler):
         target = payload.get("target") or "facebook"
         if target not in TARGETS:
             return self._reply(400, {"error": "target không hợp lệ."})
-        self._reply(*start(account, target))
+        proxy = payload.get("proxy")
+        if proxy is not None:
+            if not isinstance(proxy, str):
+                return self._reply(400, {"error": "Cửa ra không hợp lệ."})
+            try:
+                proxy = parse_proxy(proxy) or ""
+            except ValueError as error:
+                return self._reply(400, {"error": f"Cửa ra không hợp lệ: {error}."})
+        self._reply(*start(account, target, proxy))
 
     def do_DELETE(self) -> None:  # noqa: N802
         if self.path != "/session":

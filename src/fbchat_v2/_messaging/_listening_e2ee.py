@@ -608,6 +608,33 @@ def _download_bridge(target_path: Path) -> None:
             temporary_path.unlink(missing_ok=True)
 
 
+def _validate_proxy(proxy: str | None) -> str | None:
+    """Kiểm tra proxy HTTP CONNECT cho bridge (``http://[user:pass@]host:port``).
+
+    Proxy là cách ghim IP ra mạng của phiên: giá trị không dùng được phải báo lỗi
+    ngay, không lặng lẽ nối thẳng bằng IP của máy. Lỗi không chứa mật khẩu proxy.
+    """
+    if proxy is None:
+        return None
+    if not isinstance(proxy, str):
+        raise TypeError("proxy must be a string or None")
+    value = proxy.strip()
+    if not value:
+        return None
+    try:
+        parsed = urlparse(value)
+        port = parsed.port
+    except ValueError:
+        raise ValueError("proxy URL không hợp lệ") from None
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("proxy phải là http:// hoặc https:// (HTTP CONNECT)")
+    if not parsed.hostname or port is None:
+        raise ValueError("proxy cần host và cổng")
+    if parsed.path not in {"", "/"} or parsed.query or parsed.fragment:
+        raise ValueError("proxy không được có path hay query")
+    return value
+
+
 def _resolve_binary() -> Path:
     override = os.environ.get("FBCHAT_E2EE_BIN")
     candidate = Path(override) if override else _default_binary_path()
@@ -2082,9 +2109,12 @@ class listeningE2EEEvent:
         debug_errors: bool = False,
         reconnect_policy: ReconnectPolicy | None = None,
         on_connection_state: Callable[[dict[str, Any]], None] | None = None,
+        proxy: str | None = None,
     ) -> None:
         self.dataFB = dataFB
         self.log_level = log_level
+        # Mọi kết nối của bridge tới Meta (HTTP, socket, E2EE, media) đi qua proxy này.
+        self.proxy = _validate_proxy(proxy)
         self.device_path = device_path
         self.e2ee_memory_only = e2ee_memory_only
         self.enable_e2ee = enable_e2ee
@@ -2296,6 +2326,10 @@ class listeningE2EEEvent:
             }
             if self.device_path:
                 cfg["devicePath"] = self.device_path
+            # Đọc lại lúc connect: deploy có thể gán thuộc tính sau constructor.
+            proxy = _validate_proxy(self.proxy)
+            if proxy:
+                cfg["proxy"] = proxy
 
             bridge.connect_client(
                 cfg,

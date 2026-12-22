@@ -24,7 +24,7 @@ RUN apk add --no-cache \
     && echo '{"DeveloperToolsAvailability": 2, "PasswordManagerEnabled": false}' \
         > /etc/chromium/policies/managed/fbchat.json
 
-COPY --chmod=0755 extract_cookie.py control.py /usr/local/bin/
+COPY --chmod=0755 extract_cookie.py control.py proxy_relay.py /usr/local/bin/
 # Màn hình cho app omi: chỉ màn hình, không thanh trạng thái (novnc/omi-view.html).
 COPY novnc/omi-view.html /usr/share/novnc/omi-view.html
 # Extension báo bước đăng nhập đang hiện (QR, mật khẩu, xác minh) cho control.py.

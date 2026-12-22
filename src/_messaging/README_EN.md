@@ -398,8 +398,11 @@ listener = listeningE2EEEvent(
     e2ee_memory_only=True,
     enable_e2ee=True,
     binary_path=None,
+    proxy=None,
 )
 ```
+
+`proxy` (optional): an HTTP CONNECT proxy, `http://[user:pass@]host:port`. Every bridge connection to Meta (HTTP, the Messenger socket, the E2EE socket, media downloads) goes through it, so Facebook sees the proxy's IP instead of the bot host's. An unusable value (`socks5://`, no port, a path) raises `ValueError` at once instead of connecting directly. Setting `listener.proxy` after the constructor also works, as long as it happens before `connect_mqtt()`. Python HTTP requests (`httpx`) do not use this parameter: use `httpx.AsyncClient(proxy=...)` or `HTTPS_PROXY`. The standalone E2EE sender (`_send_e2ee.api(dataFB=..., proxy=...)`) takes the same parameter; when it reuses a listener, set the proxy on the listener.
 
 | Method | Kind | Description |
 |---|---|---|

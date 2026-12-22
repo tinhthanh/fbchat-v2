@@ -434,7 +434,7 @@ class listeningEvent:
 
     def _build_client(self) -> mqtt.Client:
         session_id = generate_session_id()
-        user = {
+        user: dict[str, Any] = {
             "u": self.dataFB["FacebookID"],
             "s": session_id,
             "chat_on": json_minimal(True),

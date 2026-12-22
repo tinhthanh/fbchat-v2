@@ -445,8 +445,11 @@ listener = listeningE2EEEvent(
     e2ee_memory_only=True,
     enable_e2ee=True,
     binary_path=None,
+    proxy=None,
 )
 ```
+
+`proxy` (tuỳ chọn): proxy HTTP CONNECT `http://[user:pass@]host:port`. Mọi kết nối của bridge tới Meta (HTTP, socket Messenger, socket E2EE, tải media) đi qua proxy, để Facebook thấy IP của proxy thay vì IP máy chạy bot. Giá trị không dùng được (`socks5://`, thiếu cổng, có path) báo `ValueError` ngay, không nối thẳng. Đặt `listener.proxy` sau constructor cũng được, miễn là trước `connect_mqtt()`. Yêu cầu HTTP của Python (`httpx`) không đi qua tham số này: dùng `httpx.AsyncClient(proxy=...)` hoặc biến `HTTPS_PROXY`. Sender E2EE standalone (`_send_e2ee.api(dataFB=..., proxy=...)`) nhận cùng tham số; khi dùng chung listener thì đặt proxy trên listener.
 
 ### Public API
 

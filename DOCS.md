@@ -598,6 +598,7 @@ listener = listeningE2EEEvent(
     e2ee_memory_only=True,
     enable_e2ee=True,
     binary_path=None,
+    proxy=None,
 )
 ```
 
@@ -608,6 +609,7 @@ listener = listeningE2EEEvent(
 | `e2ee_memory_only` | Giữ device state trong RAM khi `True` |
 | `enable_e2ee` | Có gọi handshake E2EE hay không |
 | `binary_path` | Override binary cho instance này |
+| `proxy` | Proxy HTTP CONNECT `http://[user:pass@]host:port` cho mọi kết nối của bridge tới Meta (HTTP, socket, E2EE, media); sai thì `ValueError`, không nối thẳng |
 
 Cookie bridge bắt buộc có `c_user`, `xs`, `datr`, `fr`. Wrapper chỉ chuyển các cookie cần thiết sang bridge.
 

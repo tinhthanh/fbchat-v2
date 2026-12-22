@@ -368,7 +368,8 @@ func (c *Client) DownloadMedia(rawURL string) ([]byte, error) {
 		return nil, err
 	}
 	client := &http.Client{
-		Timeout: 30 * time.Second,
+		Transport: mediaTransport(c.proxyURL),
+		Timeout:   30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("too many media redirects")
