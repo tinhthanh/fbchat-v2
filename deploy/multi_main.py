@@ -108,6 +108,8 @@ def only_account(value: str | None = None) -> str:
 MAX_ATTEMPTS = 5
 RETRY_BASE_SECONDS = 30.0
 RETRY_MAX_SECONDS = 600.0
+# Gấp đôi tối đa 2**20 lần: đã quá RETRY_MAX_SECONDS với mọi retry_base dương hợp lý.
+RETRY_MAX_EXPONENT = 20
 # Mất mạng (không tới được Facebook): không bao giờ bỏ tài khoản, thử lại tối đa mỗi
 # 2 phút để có mạng lại là tự kết nối. Tới được Facebook mà vẫn lỗi (bridge chết ngay
 # sau khi nối, Facebook từ chối đăng ký E2EE...) thì bỏ sau MAX_ATTEMPTS lần: mỗi lần
@@ -666,6 +668,18 @@ async def _notify_when_ready(
             return
 
 
+def _retry_delay(retry_base: float, attempt: int) -> float:
+    """Thời gian chờ trước lần thử thứ ``attempt``: gấp đôi mỗi lần, tối đa RETRY_MAX_SECONDS.
+
+    Mất mạng thì thử lại mãi nên ``attempt`` tăng không giới hạn (máy lễ tân tắt
+    qua đêm, D45); chặn số mũ để ``2 ** (attempt - 1)`` không vượt quá float
+    (OverflowError ở lần thứ 1025, task của tài khoản chết, 25/12/2026).
+    """
+    return min(
+        retry_base * 2 ** min(attempt - 1, RETRY_MAX_EXPONENT), RETRY_MAX_SECONDS
+    )
+
+
 async def supervise_account(
     name: str,
     account_dir: Path,
@@ -722,7 +736,7 @@ async def supervise_account(
                 )
                 return False
             set_account_state(name, "retrying")
-            delay = min(retry_base * 2 ** (attempt - 1), RETRY_MAX_SECONDS)
+            delay = _retry_delay(retry_base, attempt)
             if offline:
                 delay = min(delay, OFFLINE_RETRY_SECONDS)
             counter = (

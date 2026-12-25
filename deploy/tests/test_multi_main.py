@@ -564,6 +564,47 @@ async def test_offline_account_keeps_retrying_until_network_returns(
 
 
 @pytest.mark.asyncio
+async def test_offline_retry_survives_thousands_of_attempts(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # Máy lễ tân tắt lâu: hơn 1024 lần mất mạng liên tiếp từng làm 2 ** (attempt - 1)
+    # vượt quá float (OverflowError) và task của tài khoản chết.
+    calls = {"n": 0}
+    delays: list[float] = []
+    real_sleep = asyncio.sleep
+
+    async def fake_run_account(
+        name: str, *_: Any, on_ready: Any = None, **__: Any
+    ) -> None:
+        calls["n"] += 1
+        if calls["n"] <= 1100:
+            raise ConnectionError("Không kết nối được Facebook (mất mạng?).")
+        on_ready()
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+        await real_sleep(0)
+
+    monkeypatch.setattr(multi_main, "run_account", fake_run_account)
+    monkeypatch.setattr(multi_main, "_account_states", {})
+    monkeypatch.setattr(multi_main, "log", lambda *_: None)
+    monkeypatch.setattr(multi_main.asyncio, "sleep", fake_sleep)
+    ok = await multi_main.supervise_account(
+        "offline", tmp_path, object(), max_attempts=3, retry_base=30.0  # type: ignore[arg-type]
+    )
+    assert ok is True and calls["n"] == 1101
+    assert delays[:3] == [30.0, 60.0, 120.0]
+    assert max(delays) == multi_main.OFFLINE_RETRY_SECONDS
+
+
+def test_retry_delay_is_capped_for_huge_attempts() -> None:
+    assert multi_main._retry_delay(30.0, 1) == 30.0
+    assert multi_main._retry_delay(30.0, 5) == 480.0
+    assert multi_main._retry_delay(30.0, 10_000) == multi_main.RETRY_MAX_SECONDS
+    assert multi_main._retry_delay(0, 10_000) == 0
+
+
+@pytest.mark.asyncio
 async def test_on_ready_waits_while_library_reconnects(
     mock_dataFB: dict[str, Any], fake_listener: _FakeListener
 ) -> None:
